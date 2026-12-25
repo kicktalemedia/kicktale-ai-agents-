@@ -3,7 +3,7 @@ import os
 import feedparser
 
 from dotenv import load_dotenv
-from openai import OpenAI
+from groq import Groq
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
@@ -15,12 +15,15 @@ app = FastAPI(
     version="1.0.0"
 )
 
-OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+GROQ_MODEL = os.getenv(
+    "GROQ_MODEL",
+    "openai/gpt-oss-120b"
+)
 
 RSS_FEEDS = [
     "https://feeds.bbci.co.uk/sport/football/rss.xml",
     "https://www.espn.com/espn/rss/soccer/news",
-    "https://www.skysports.com/rss/12040",
+    "https://www.skysports.com/rss/12040"
 ]
 
 
@@ -30,7 +33,7 @@ class ResearchRequest(BaseModel):
 
 
 def collect_football_news(limit):
-    """Collect football news from free RSS feeds."""
+    """Collect football news from RSS feeds."""
 
     articles = {}
 
@@ -69,12 +72,12 @@ def home():
 @app.post("/research-trends")
 def research_trends(request: ResearchRequest):
 
-    api_key = os.getenv("OPENAI_API_KEY")
+    api_key = os.getenv("GROQ_API_KEY")
 
     if not api_key:
         raise HTTPException(
             status_code=500,
-            detail="OpenAI API key is missing."
+            detail="Groq API key is missing."
         )
 
     if not 5 <= request.limit <= 50:
@@ -92,62 +95,79 @@ def research_trends(request: ResearchRequest):
                 detail="No football news articles found."
             )
 
-        client = OpenAI(api_key=api_key)
+        client = Groq(api_key=api_key)
 
         instructions = """
 You are KICKTALE's professional football content researcher.
 
-Your audience is global English-speaking football fans.
+BRAND:
+KICKTALE - Every Goal Has a Story.
 
-Analyse the supplied football news articles.
+AUDIENCE:
+Global English-speaking football fans.
 
-Find the five strongest opportunities for YouTube Shorts.
+YOUR TASK:
+Analyse the supplied football news articles and identify
+the five strongest YouTube Shorts opportunities.
 
 For each recommendation provide:
 
-1. Video title.
+1. Compelling video title.
 2. What happened.
 3. Why football fans may care.
 4. Emotional hook or curiosity gap.
 5. Unique storytelling angle.
-6. Facts that need further verification.
+6. Facts requiring further verification.
 7. Original source URL.
 8. Editorial opportunity score out of 100.
 
-Prioritise:
+CONTENT PILLARS:
 - Underdog stories
 - Player stories
 - Football secrets
 - Rivalries
 - Historic moments
-- Major current developments
+- Tactical stories
+- Major current football developments
 
-Important:
+IMPORTANT RULES:
 - Never invent facts or statistics.
 - Never present rumours as confirmed news.
 - Do not claim access to social media trend analytics.
-- Explain that your score is an editorial estimate.
+- Scores are editorial estimates, not measured popularity.
 - Prefer stories suitable for 45-60 second videos.
+- Explain the evidence behind recommendations.
 - Do not promise virality.
 
-Rank the five best topics and select one
-recommended topic for KICKTALE.
+Rank the five strongest topics.
+Finish by selecting ONE recommended topic for KICKTALE.
 """
 
-        response = client.responses.create(
-            model=OPENAI_MODEL,
-            instructions=instructions,
-            input=(
-                f"Football niche: {request.niche}\n\n"
-                f"News articles:\n{articles}"
-            )
+        response = client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": instructions
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        f"Football niche: {request.niche}\n\n"
+                        f"News articles:\n{articles}"
+                    )
+                }
+            ],
+            temperature=0.5
         )
+
+        recommendations = response.choices[0].message.content
 
         return {
             "brand": "KICKTALE",
             "agent": "Football Trend Researcher",
             "articles_found": len(articles),
-            "recommendations": response.output_text,
+            "recommendations": recommendations,
             "source_material": articles
         }
 
@@ -157,5 +177,5 @@ recommended topic for KICKTALE.
     except Exception:
         raise HTTPException(
             status_code=500,
-            detail="Research failed. Please check API configuration and try again."
+            detail="Research failed. Check API configuration and try again."
         )
