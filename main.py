@@ -1,6 +1,6 @@
 
 import os
-import requests
+import feedparser
 
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -11,51 +11,50 @@ load_dotenv()
 
 app = FastAPI(
     title="KICKTALE AI Football Researcher",
-    description="Football trend discovery and content opportunity research",
+    description="Football news research and content opportunity discovery",
     version="1.0.0"
 )
 
-openai_client = OpenAI(
-    api_key=os.getenv("OPENAI_API_KEY")
-)
-
-TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+
+RSS_FEEDS = [
+    "https://feeds.bbci.co.uk/sport/football/rss.xml",
+    "https://www.espn.com/espn/rss/soccer/news",
+    "https://www.skysports.com/rss/12040",
+]
 
 
 class ResearchRequest(BaseModel):
     niche: str = "European football"
-    days: int = 7
+    limit: int = 20
 
 
-def search_football_news(query, days):
-    """Find recent football stories using Tavily."""
+def collect_football_news(limit):
+    """Collect football news from free RSS feeds."""
 
-    url = "https://api.tavily.com/search"
+    articles = {}
 
-    payload = {
-        "query": query,
-        "topic": "news",
-        "search_depth": "basic",
-        "max_results": 8,
-        "time_range": "week" if days <= 7 else "month",
-        "include_answer": False
-    }
+    for feed_url in RSS_FEEDS:
+        try:
+            feed = feedparser.parse(feed_url)
 
-    headers = {
-        "Authorization": f"Bearer {TAVILY_API_KEY}",
-        "Content-Type": "application/json"
-    }
+            for entry in feed.entries:
+                article_url = entry.get("link")
 
-    response = requests.post(
-        url,
-        json=payload,
-        headers=headers,
-        timeout=30
-    )
+                if not article_url:
+                    continue
 
-    response.raise_for_status()
-    return response.json().get("results", [])
+                articles[article_url] = {
+                    "title": entry.get("title", ""),
+                    "url": article_url,
+                    "published": entry.get("published", ""),
+                    "summary": entry.get("summary", "")
+                }
+
+        except Exception:
+            continue
+
+    return list(articles.values())[:limit]
 
 
 @app.get("/")
@@ -70,135 +69,93 @@ def home():
 @app.post("/research-trends")
 def research_trends(request: ResearchRequest):
 
-    if not os.getenv("OPENAI_API_KEY"):
-        raise HTTPException(500, "OpenAI API key is missing.")
+    api_key = os.getenv("OPENAI_API_KEY")
 
-    if not TAVILY_API_KEY:
-        raise HTTPException(500, "Tavily API key is missing.")
-
-    if request.days not in [1, 7, 30]:
+    if not api_key:
         raise HTTPException(
-            400,
-            "Choose a research period of 1, 7 or 30 days."
+            status_code=500,
+            detail="OpenAI API key is missing."
+        )
+
+    if not 5 <= request.limit <= 50:
+        raise HTTPException(
+            status_code=400,
+            detail="Choose an article limit between 5 and 50."
         )
 
     try:
-        queries = [
-            f"Latest {request.niche} football news and major developments",
-            f"Trending {request.niche} player stories and controversies",
-            f"Surprising football stories, records and tactical developments"
-        ]
+        articles = collect_football_news(request.limit)
 
-        all_results = []
-
-        for query in queries:
-            results = search_football_news(query, request.days)
-            all_results.extend(results)
-
-        # Remove duplicate articles
-        unique_results = {}
-        for item in all_results:
-            url = item.get("url")
-            if url:
-                unique_results[url] = item
-
-        research_data = []
-
-        for item in unique_results.values():
-            research_data.append({
-                "title": item.get("title"),
-                "url": item.get("url"),
-                "content": item.get("content"),
-                "published_date": item.get("published_date")
-            })
-
-        if not research_data:
+        if not articles:
             raise HTTPException(
-                404,
-                "No recent football stories were found."
+                status_code=404,
+                detail="No football news articles found."
             )
 
+        client = OpenAI(api_key=api_key)
+
         instructions = """
-You are the senior football content researcher and
-YouTube Shorts strategist for KICKTALE.
+You are KICKTALE's professional football content researcher.
 
-BRAND:
-KICKTALE - Every Goal Has a Story.
+Your audience is global English-speaking football fans.
 
-TARGET AUDIENCE:
-Global English-speaking football fans.
+Analyse the supplied football news articles.
 
-CONTENT PILLARS:
-1. Underdog stories
-2. Player stories
-3. Football secrets and surprising facts
-4. Rivalries and historic moments
-5. Tactical stories and football mysteries
-6. Major current football developments
+Find the five strongest opportunities for YouTube Shorts.
 
-YOUR TASK:
+For each recommendation provide:
 
-Analyse the supplied recent search results and identify
-the five strongest YouTube Shorts opportunities.
+1. Video title.
+2. What happened.
+3. Why football fans may care.
+4. Emotional hook or curiosity gap.
+5. Unique storytelling angle.
+6. Facts that need further verification.
+7. Original source URL.
+8. Editorial opportunity score out of 100.
 
-For every topic:
+Prioritise:
+- Underdog stories
+- Player stories
+- Football secrets
+- Rivalries
+- Historic moments
+- Major current developments
 
-1. Give it a compelling video title.
-2. Explain what happened and why people may care.
-3. Identify the emotional hook or curiosity gap.
-4. Explain why this topic is timely.
-5. Suggest a unique storytelling angle.
-6. Identify the facts that still need verification.
-7. Include the original source URLs.
-8. Score it out of 100.
+Important:
+- Never invent facts or statistics.
+- Never present rumours as confirmed news.
+- Do not claim access to social media trend analytics.
+- Explain that your score is an editorial estimate.
+- Prefer stories suitable for 45-60 second videos.
+- Do not promise virality.
 
-SCORING:
-- Current trend relevance: 25 points
-- Audience interest: 20 points
-- Emotional storytelling potential: 20 points
-- Curiosity and shareability: 20 points
-- Competition and originality opportunity: 15 points
-
-IMPORTANT RULES:
-
-- Do not invent football news or statistics.
-- Do not treat rumours as confirmed facts.
-- Distinguish verified news from speculation.
-- Do not claim actual social media trend data unless supplied.
-- Avoid generic topics with no unique angle.
-- Prefer stories that can be explained in 45-60 seconds.
-- Explain the evidence behind every recommendation.
-- If evidence is weak, say so.
-- Do not promise that any topic will go viral.
-
-Rank the five topics from strongest to weakest.
-Finish by selecting ONE recommended topic for KICKTALE.
+Rank the five best topics and select one
+recommended topic for KICKTALE.
 """
 
-        response = openai_client.responses.create(
+        response = client.responses.create(
             model=OPENAI_MODEL,
             instructions=instructions,
             input=(
-                f"Research period: last {request.days} days.\n"
                 f"Football niche: {request.niche}\n\n"
-                f"Recent search evidence:\n{research_data}"
+                f"News articles:\n{articles}"
             )
         )
 
         return {
             "brand": "KICKTALE",
             "agent": "Football Trend Researcher",
-            "research_period_days": request.days,
-            "sources_found": len(research_data),
-            "ranked_recommendations": response.output_text,
-            "source_material": research_data
+            "articles_found": len(articles),
+            "recommendations": response.output_text,
+            "source_material": articles
         }
 
     except HTTPException:
         raise
 
-    except Exception as error:
+    except Exception:
         raise HTTPException(
             status_code=500,
-            detail=str(error)
+            detail="Research failed. Please check API configuration and try again."
         )
