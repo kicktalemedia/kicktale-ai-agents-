@@ -7,7 +7,6 @@ from groq import Groq, RateLimitError
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-
 load_dotenv()
 
 router = APIRouter()
@@ -25,12 +24,10 @@ class StorySelectorRequest(BaseModel):
         min_length=20,
         max_length=20000
     )
-
     verification_report: str = Field(
         min_length=10,
         max_length=15000
     )
-
     number_of_stories: int = Field(
         default=3,
         ge=1,
@@ -42,13 +39,10 @@ def build_prompt(request):
     return f"""
 You are the KICKTALE Football Story Selector Agent V1.1.
 
-BRAND: KICKTALE
-TAGLINE: Every Goal Has a Story.
-PLATFORM: YouTube Shorts
-VIDEO LENGTH: 45-60 seconds.
-
-Your task is to select the strongest DISTINCT football
-stories using the supplied research and verification reports.
+Brand: KICKTALE
+Tagline: Every Goal Has a Story.
+Platform: YouTube Shorts
+Video length: 45-60 seconds.
 
 RESEARCH REPORT:
 {request.research_report}
@@ -56,58 +50,34 @@ RESEARCH REPORT:
 VERIFICATION REPORT:
 {request.verification_report}
 
-SELECT UP TO {request.number_of_stories} STORIES.
+Select up to {request.number_of_stories} DISTINCT stories.
 
-SCORING SYSTEM:
-
+SCORING:
 Audience interest: 25 points
 Emotional storytelling: 25 points
 Uniqueness: 15 points
 Evidence reliability: 25 points
 Shorts suitability: 10 points
 
-Maximum total: 100 points.
+STRICT RULES:
 
-STRICT EDITORIAL RULES:
-
-1. DISTINCT STORY SELECTION
-
-Do not select multiple versions of the same event.
-
-For example:
-- A player linked with Manchester United.
-- Another headline about the same transfer.
-- A manager discussing that same transfer.
-
-These may be one story, not three separate stories.
-
-Prefer different players, clubs, events or story themes.
-
-2. FACTUAL ACCURACY
-
-- Use only information supported by the supplied reports.
-- Never invent a player's current club, age, statistics,
-  transfer status, dates or achievements.
-- If player-club information is uncertain, flag it.
-- Do not silently correct unsupported information using
-  your own knowledge.
-- Do not invent quotations.
-
-3. RUMOUR CONTROL
-
-- A transfer rumour must remain labelled as a rumour.
-- REPORTED does not mean CONFIRMED.
-- Never describe an unconfirmed transfer as completed.
-- Assign higher editorial risk to weakly supported claims.
-
-4. EVIDENCE
-
-- Use the verification report to assess reliability.
-- Weak or missing evidence must reduce the evidence score.
-- A reputable publisher reporting a rumour does not make
-  the rumour a confirmed fact.
-
-5. KICKTALE STORYTELLING
+1. Do not select multiple versions of the same event.
+2. Prefer different players, clubs, events or themes.
+3. Use only facts supported by the supplied reports.
+4. Never invent a player's club, statistics, age,
+   transfer status, dates or achievements.
+5. Do not silently correct unsupported facts.
+6. Flag uncertain player-club information.
+7. A transfer rumour must remain labelled as a rumour.
+8. REPORTED does not mean CONFIRMED.
+9. Do not invent quotations.
+10. Weak evidence must reduce the evidence score.
+11. Give stories with weak evidence higher editorial risk.
+12. Return fewer stories if fewer suitable stories exist.
+13. Do not create stories to fill the requested quantity.
+14. Every selected story must include fact_check_required.
+15. Include unsupported_details as a list.
+16. Calculate total_score as the sum of the five scores.
 
 Prefer:
 - Underdog journeys.
@@ -116,32 +86,11 @@ Prefer:
 - Historic moments.
 - Surprising football facts.
 - Tactical secrets.
-- Major developments with genuine audience interest.
-
-6. SCORE ACCURACY
-
-Use the exact scoring weights above.
-The total must equal the sum of all five scores.
-Do not exceed the maximum for any category.
-
-7. FACT CHECK WARNINGS
-
-Every selected story must include:
-- fact_check_required: true or false
-- unsupported_details: list
-- editorial_risk: Low, Medium or High
-
-If important facts remain uncertain, set
-fact_check_required to true.
-
-8. STORY QUANTITY
-
-Return fewer stories if fewer distinct, suitable stories
-are available. Never create extra stories to fill the list.
+- Major football developments.
 
 RETURN VALID JSON ONLY.
 
-Use this structure:
+Structure:
 
 {{
   "selected_stories": [
@@ -161,11 +110,11 @@ Use this structure:
       "editorial_risk": "Medium",
       "fact_check_required": true,
       "unsupported_details": [],
-      "selection_reason": "Reason for selection"
+      "selection_reason": "Reason"
     }}
   ],
   "winning_story": {{
-    "headline": "Best story headline",
+    "headline": "Best story",
     "reason": "Reason"
   }},
   "rejected_story_warnings": [],
@@ -174,6 +123,112 @@ Use this structure:
 
 Return no more than {request.number_of_stories} stories.
 """
+
+
+def validate_selection(result, requested_count):
+    stories = result.get("selected_stories", [])
+
+    if not isinstance(stories, list):
+        raise HTTPException(
+            status_code=502,
+            detail="Invalid selected_stories format."
+        )
+
+    score_fields = [
+        ("audience_interest_score", 25),
+        ("emotional_score", 25),
+        ("uniqueness_score", 15),
+        ("evidence_score", 25),
+        ("shorts_suitability_score", 10)
+    ]
+
+    validated = []
+
+    for story in stories[:requested_count]:
+        if not isinstance(story, dict):
+            continue
+
+        total = 0
+
+        for field, maximum in score_fields:
+            try:
+                score = int(story.get(field, 0))
+            except (TypeError, ValueError):
+                score = 0
+
+            score = max(0, min(score, maximum))
+            story[field] = score
+            total += score
+
+        story["total_score"] = total
+
+        allowed_statuses = {
+            "CONFIRMED",
+            "REPORTED",
+            "RUMOUR",
+            "OPINION",
+            "UNVERIFIED"
+        }
+
+        status = str(
+            story.get("evidence_status", "UNVERIFIED")
+        ).upper()
+
+        if status not in allowed_statuses:
+            status = "UNVERIFIED"
+
+        story["evidence_status"] = status
+
+        if story.get("editorial_risk") not in {
+            "Low", "Medium", "High"
+        }:
+            story["editorial_risk"] = "High"
+
+        unsupported = story.get("unsupported_details", [])
+
+        if not isinstance(unsupported, list):
+            unsupported = []
+
+        story["unsupported_details"] = unsupported
+
+        needs_check = (
+            status in {"RUMOUR", "UNVERIFIED"}
+            or bool(unsupported)
+            or story.get("editorial_risk") in {"Medium", "High"}
+        )
+
+        # Never allow the AI to suppress a required warning.
+        story["fact_check_required"] = (
+            needs_check
+            or story.get("fact_check_required") is True
+        )
+
+        validated.append(story)
+
+    validated.sort(
+        key=lambda story: story["total_score"],
+        reverse=True
+    )
+
+    for index, story in enumerate(validated):
+        story["rank"] = index + 1
+
+    result["selected_stories"] = validated
+
+    if validated:
+        winner = validated[0]
+
+        result["winning_story"] = {
+            "headline": winner.get("headline", ""),
+            "reason": (
+                "Highest validated editorial score "
+                "among the selected stories."
+            )
+        }
+    else:
+        result["winning_story"] = None
+
+    return result
 
 
 def select_stories(request):
@@ -187,8 +242,6 @@ def select_stories(request):
 
     client = Groq(api_key=api_key)
 
-    prompt = build_prompt(request)
-
     try:
         completion = client.chat.completions.create(
             model=GROQ_MODEL,
@@ -198,12 +251,12 @@ def select_stories(request):
                     "content": (
                         "You are a strict football editorial "
                         "selector. Return valid JSON only. "
-                        "Do not invent facts."
+                        "Never invent facts."
                     )
                 },
                 {
                     "role": "user",
-                    "content": prompt
+                    "content": build_prompt(request)
                 }
             ],
             temperature=0.1,
@@ -241,115 +294,6 @@ def select_stories(request):
             status_code=500,
             detail=f"Story selection failed: {str(error)}"
         )
-
-
-def validate_selection(result, requested_count):
-    stories = result.get("selected_stories", [])
-
-    if not isinstance(stories, list):
-        raise HTTPException(
-            status_code=502,
-            detail="Invalid selected_stories format."
-        )
-
-    stories = stories[:requested_count]
-
-    score_fields = [
-        ("audience_interest_score", 25),
-        ("emotional_score", 25),
-        ("uniqueness_score", 15),
-        ("evidence_score", 25),
-        ("shorts_suitability_score", 10)
-    ]
-
-    for index, story in enumerate(stories):
-        if not isinstance(story, dict):
-            raise HTTPException(
-                status_code=502,
-                detail="Invalid story format."
-            )
-
-        total = 0
-
-        for field, maximum in score_fields:
-            try:
-                score = int(story.get(field, 0))
-            except (TypeError, ValueError):
-                score = 0
-
-            score = max(0, min(score, maximum))
-
-            story[field] = score
-            total += score
-
-        # Calculate the score ourselves rather than
-        # trusting the AI's total.
-        story["total_score"] = total
-        story["rank"] = index + 1
-
-        if story.get("evidence_status") not in {
-            "CONFIRMED",
-            "REPORTED",
-            "RUMOUR",
-            "OPINION",
-            "UNVERIFIED"
-        }:
-            story["evidence_status"] = "UNVERIFIED"
-
-        if story.get("editorial_risk") not in {
-            "Low",
-            "Medium",
-            "High"
-        }:
-            story["editorial_risk"] = "High"
-
-        if not isinstance(
-            story.get("unsupported_details"),
-            list
-        ):
-            story["unsupported_details"] = []
-
-        # Rumours and unverified claims always need
-        # additional editorial review.
-        if story["evidence_status"] in {
-            "RUMOUR",
-            "UNVERIFIED"
-        }:
-            story["fact_check_required"] = True
-
-        if story["unsupported_details"]:
-            story["fact_check_required"] = True
-
-        if story.get("fact_check_required") is not True:
-            story["fact_check_required"] = False
-
-    # Reorder based on validated scores.
-    stories.sort(
-        key=lambda story: story["total_score"],
-        reverse=True
-    )
-
-    for index, story in enumerate(stories):
-        story["rank"] = index + 1
-
-    result["selected_stories"] = stories
-
-    # Do not retain an AI-generated winner that differs
-    # from the highest-scoring selected story.
-    if stories:
-        winner = stories[0]
-
-        result["winning_story"] = {
-            "headline": winner.get("headline", ""),
-            "reason": (
-                "Highest validated editorial score "
-                "among the selected stories."
-            )
-        }
-    else:
-        result["winning_story"] = None
-
-    return result
 
 
 @router.post("/select-stories")
