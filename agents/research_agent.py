@@ -18,14 +18,13 @@ load_dotenv()
 
 router = APIRouter()
 
-APP_VERSION = "9.1.0"
+APP_VERSION = "9.2.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
-# Strict limits to control Groq token consumption.
 AI_ARTICLES_PER_CATEGORY = 3
 MAX_SUMMARY_LENGTH = 280
-AI_MAX_TOKENS = 400
+AI_MAX_TOKENS = 500
 
 CATEGORIES = {
     "AI_AND_TECHNOLOGY": {
@@ -165,10 +164,7 @@ def collect_category_articles(category_key, limit, days_back):
 
                 published = parse_date(entry)
 
-                if not published:
-                    continue
-
-                if published < cutoff:
+                if not published or published < cutoff:
                     continue
 
                 if published > now + timedelta(days=1):
@@ -191,9 +187,7 @@ def collect_category_articles(category_key, limit, days_back):
                     articles.append(article)
 
         except Exception as error:
-            print(
-                f"RSS error for {category_key}: {error}"
-            )
+            print(f"RSS error for {category_key}: {error}")
 
     articles.sort(
         key=lambda item: item["_date"],
@@ -246,33 +240,201 @@ def collect_all_categories(limit, days_back):
 
 
 def parse_json_response(content):
-    content = (content or "").strip()
+    """
+    Extract a JSON object safely, including when the model
+    adds Markdown fences or surrounding explanatory text.
+    """
 
+    if isinstance(content, dict):
+        return content
+
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("AI returned an empty response.")
+
+    content = content.strip()
+
+    # Remove Markdown code fences.
     content = re.sub(
-        r"^```(?:json)?",
+        r"^```(?:json)?\s*",
         "",
-        content
+        content,
+        flags=re.IGNORECASE
     )
-    content = re.sub(r"```$", "", content).strip()
+    content = re.sub(r"\s*```$", "", content)
 
     try:
-        return json.loads(content)
+        parsed = json.loads(content)
+
+        if isinstance(parsed, dict):
+            return parsed
+
     except json.JSONDecodeError:
-        start = content.find("{")
-        end = content.rfind("}")
+        pass
 
-        if start >= 0 and end > start:
-            return json.loads(content[start:end + 1])
+    # Find a complete JSON object, respecting quoted strings.
+    start = content.find("{")
 
-        raise ValueError("AI did not return valid JSON.")
+    if start == -1:
+        raise ValueError(
+            f"No JSON object found. Response: {content[:500]}"
+        )
+
+    depth = 0
+    in_string = False
+    escaped = False
+
+    for index in range(start, len(content)):
+        char = content[index]
+
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+
+        else:
+            if char == '"':
+                in_string = True
+            elif char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+
+                if depth == 0:
+                    extracted = content[start:index + 1]
+                    parsed = json.loads(extracted)
+
+                    if isinstance(parsed, dict):
+                        return parsed
+
+                    break
+
+    raise ValueError(
+        f"AI response contained incomplete or invalid JSON: "
+        f"{content[:700]}"
+    )
+
+
+def build_analysis_prompt(category, compact_material):
+    system_prompt = """
+You are KICKTALE's professional story research analyst.
+
+Analyze the supplied articles and identify the best specific
+storytelling opportunity.
+
+Rules:
+- Use only information in the supplied articles.
+- Never invent facts, dates, statistics or quotations.
+- Repeated coverage is not independent confirmation.
+- Distinguish recent events from old events receiving new coverage.
+- Never present rumours as established facts.
+- Paranormal reports must be described as claims, not proof.
+- Prefer specific stories with a clear narrative.
+- Return an empty candidates array if no suitable story exists.
+- Use only the supplied article numbers.
+- Editorial potential is an estimate, not a virality prediction.
+
+Return one valid JSON object only. No Markdown or explanation.
+
+Required structure:
+{
+  "candidates": [
+    {
+      "topic": "Specific story topic",
+      "suggested_title": "Video title",
+      "story_summary": "What happened",
+      "why_people_may_care": "Audience interest",
+      "hook": "Opening hook",
+      "unique_angle": "Storytelling angle",
+      "trend_keyword": "Short search phrase",
+      "source_article_numbers": [1, 2],
+      "supported_claims": ["Supported claim"],
+      "claims_to_verify": ["Unverified claim"],
+      "evidence_quality": "Strong, Moderate, or Weak",
+      "editorial_potential_score": 75,
+      "editorial_reason": "Reason for score"
+    }
+  ]
+}
+
+Return no more than one candidate.
+Use short, concise values. Do not repeat the article summaries.
+"""
+
+    user_prompt = (
+        f"Category: {category}\n"
+        f"Articles: {json.dumps(compact_material, ensure_ascii=False)}"
+    )
+
+    return system_prompt, user_prompt
+
+
+def request_ai_analysis(client, system_prompt, user_prompt):
+    """
+    Use JSON mode first. Retry once only if the response
+    cannot be parsed.
+    """
+
+    for attempt in range(2):
+        try:
+            response = client.chat.completions.create(
+                model=GROQ_MODEL,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": system_prompt
+                    },
+                    {
+                        "role": "user",
+                        "content": user_prompt
+                    }
+                ],
+                temperature=0.1,
+                max_tokens=AI_MAX_TOKENS,
+                response_format={"type": "json_object"}
+            )
+
+            message = response.choices[0].message
+            content = message.content or ""
+            finish_reason = response.choices[0].finish_reason
+
+            print(
+                f"AI response finish_reason={finish_reason}, "
+                f"attempt={attempt + 1}"
+            )
+
+            try:
+                return parse_json_response(content)
+
+            except (ValueError, json.JSONDecodeError) as error:
+                print(f"JSON parsing failed: {error}")
+                print(f"Raw AI response: {content[:1200]}")
+
+                if attempt == 1:
+                    raise
+
+                # A shorter retry reduces the chance of truncation.
+                user_prompt = (
+                    user_prompt
+                    + "\nReturn only a compact valid JSON object. "
+                    + "Use short values and no extra explanation."
+                )
+
+        except RateLimitError:
+            raise
+
+        except Exception as error:
+            if attempt == 1:
+                raise
+
+            print(f"AI request attempt {attempt + 1} failed: {error}")
+
+    raise ValueError("AI could not return valid JSON after retry.")
 
 
 def analyze_one_category(client, category_key, articles):
-    """
-    Analyze one category at a time.
-    Only three compact article summaries are sent to Groq.
-    """
-
     category = CATEGORIES[category_key]
 
     selected_articles = articles[:AI_ARTICLES_PER_CATEGORY]
@@ -293,86 +455,44 @@ def analyze_one_category(client, category_key, articles):
             )
         })
 
-    system_prompt = """
-You are KICKTALE's professional story research analyst.
-
-Analyze the supplied news articles and identify the strongest
-specific storytelling opportunity in this category.
-
-RULES:
-1. Use only supplied information.
-2. Never invent facts, dates, statistics or quotations.
-3. Do not treat repeated coverage as independent confirmation.
-4. Distinguish a recent event from an old event receiving new coverage.
-5. Do not present rumours as established facts.
-6. Paranormal stories must be described as claims or reports,
-   never as proof of supernatural activity.
-7. Prefer specific, interesting stories with a clear narrative.
-8. If no suitable story exists, return an empty candidates list.
-9. Article numbers must match the supplied articles.
-10. Editorial potential is an estimate, not a prediction of virality.
-
-Return JSON only, using this structure:
-{
-  "candidates": [
-    {
-      "topic": "Specific story topic",
-      "suggested_title": "Interesting video title",
-      "story_summary": "What happened",
-      "why_people_may_care": "Why the audience may care",
-      "hook": "Opening hook",
-      "unique_angle": "Best storytelling angle",
-      "trend_keyword": "Short search phrase",
-      "source_article_numbers": [1, 2],
-      "supported_claims": ["Supported claim"],
-      "claims_to_verify": ["Claim requiring verification"],
-      "evidence_quality": "Strong, Moderate, or Weak",
-      "editorial_potential_score": 75,
-      "editorial_reason": "Reason for the score"
-    }
-  ]
-}
-
-Return no more than one candidate.
-"""
-
-    user_prompt = (
-        f"Category: {category['name']}\n"
-        f"Research articles:\n"
-        f"{json.dumps(compact_material, ensure_ascii=False)}"
+    system_prompt, user_prompt = build_analysis_prompt(
+        category["name"],
+        compact_material
     )
 
-    response = client.chat.completions.create(
-        model=GROQ_MODEL,
-        messages=[
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt}
-        ],
-        temperature=0.2,
-        max_tokens=AI_MAX_TOKENS
-    )
-
-    parsed = parse_json_response(
-        response.choices[0].message.content
+    parsed = request_ai_analysis(
+        client,
+        system_prompt,
+        user_prompt
     )
 
     candidates = parsed.get("candidates", [])
 
-    if not candidates:
+    if not isinstance(candidates, list) or not candidates:
         return None
 
     candidate = candidates[0]
+
+    if not isinstance(candidate, dict):
+        raise ValueError("AI candidate is not a JSON object.")
 
     valid_numbers = []
 
     for number in candidate.get("source_article_numbers", []):
         if (
             isinstance(number, int)
+            and not isinstance(number, bool)
             and 1 <= number <= len(selected_articles)
         ):
             valid_numbers.append(number)
 
+    valid_numbers = list(dict.fromkeys(valid_numbers))
+
     if not valid_numbers:
+        print(
+            f"Candidate rejected for {category_key}: "
+            "no valid source article numbers."
+        )
         return None
 
     candidate["category"] = category_key
@@ -400,10 +520,6 @@ Return no more than one candidate.
 
 
 def discover_story_candidates(client, articles):
-    """
-    Seven small AI requests instead of one oversized request.
-    """
-
     candidates = []
 
     for category_key in CATEGORIES:
@@ -427,9 +543,16 @@ def discover_story_candidates(client, articles):
 
             if candidate:
                 candidates.append(candidate)
-                print(f"Candidate found: {candidate.get('topic')}")
+                print(
+                    f"Candidate found: {candidate.get('topic')}"
+                )
             else:
-                print(f"No suitable candidate: {category_key}")
+                print(
+                    f"No suitable candidate: {category_key}"
+                )
+
+        except RateLimitError:
+            raise
 
         except Exception as error:
             print(
@@ -507,15 +630,8 @@ def get_google_trends_data(candidates, geo=""):
                 keyword_recent = float(recent[keyword].mean())
                 anchor_recent = float(recent["news"].mean())
 
-                keyword_earlier = (
-                    float(earlier[keyword].mean())
-                    if not earlier.empty else 0.0
-                )
-
-                anchor_earlier = (
-                    float(earlier["news"].mean())
-                    if not earlier.empty else 0.0
-                )
+                keyword_earlier = float(earlier[keyword].mean())
+                anchor_earlier = float(earlier["news"].mean())
 
                 if anchor_recent <= 0:
                     continue
@@ -584,11 +700,7 @@ def get_google_trends_data(candidates, geo=""):
         }
 
 
-def calculate_candidate_metrics(
-    candidate,
-    trends,
-    days_back
-):
+def calculate_candidate_metrics(candidate, trends, days_back):
     related_articles = candidate.pop(
         "_related_articles",
         []
@@ -749,9 +861,11 @@ def research_trends(request: ResearchRequest):
         )
 
     try:
-        print(f"KICKTALE Research Agent v{APP_VERSION} started.")
+        print(
+            f"KICKTALE Research Agent v{APP_VERSION} started."
+        )
 
-        # STEP 1: Collect articles across all seven categories.
+        # Step 1: Collect articles.
         articles = collect_all_categories(
             request.limit,
             request.days_back
@@ -770,7 +884,7 @@ def research_trends(request: ResearchRequest):
             f"Total unique articles collected: {len(articles)}"
         )
 
-        # STEP 2: Analyze categories using compact batches.
+        # Step 2: Analyze each category.
         client = Groq(api_key=api_key)
 
         candidates = discover_story_candidates(
@@ -782,18 +896,19 @@ def research_trends(request: ResearchRequest):
             raise HTTPException(
                 status_code=422,
                 detail=(
-                    "Articles were found, but no suitable "
-                    "story candidates were identified."
+                    "Articles were found, but AI could not "
+                    "identify suitable story candidates. "
+                    "Check the detailed Render logs."
                 )
             )
 
-        # STEP 3: Collect optional Google Trends signals.
+        # Step 3: Collect optional Google Trends data.
         trends = get_google_trends_data(
             candidates,
             request.trend_geo.upper()
         )
 
-        # STEP 4: Score and rank candidates.
+        # Step 4: Score and rank candidates.
         ranked_candidates = rank_candidates(
             candidates,
             trends,
@@ -808,8 +923,12 @@ def research_trends(request: ResearchRequest):
 
         winner = ranked_candidates[0]
 
-        source_count = winner["metrics"]["distinct_source_domains"]
-        coverage_count = winner["metrics"]["news_coverage_count"]
+        source_count = winner["metrics"][
+            "distinct_source_domains"
+        ]
+        coverage_count = winner["metrics"][
+            "news_coverage_count"
+        ]
         evidence = winner.get("evidence_quality", "Weak")
 
         if (
@@ -849,8 +968,8 @@ def research_trends(request: ResearchRequest):
             "category_article_counts": category_counts,
             "articles_found": len(articles),
             "ai_analysis_strategy": (
-                "One compact AI request per category; "
-                "maximum three article summaries per request."
+                "One compact JSON-mode AI request per category, "
+                "with one retry if JSON parsing fails."
             ),
             "story_candidates_found": len(ranked_candidates),
             "trend_research": {
@@ -888,7 +1007,7 @@ def research_trends(request: ResearchRequest):
         raise HTTPException(
             status_code=429,
             detail=(
-                "Groq rate limit reached. Please wait and try again."
+                "Groq rate limit reached. Wait before trying again."
             )
         )
 
@@ -896,7 +1015,9 @@ def research_trends(request: ResearchRequest):
         raise
 
     except Exception as error:
-        print(f"Research Agent v{APP_VERSION} error: {error}")
+        print(
+            f"Research Agent v{APP_VERSION} error: {error}"
+        )
 
         raise HTTPException(
             status_code=500,
