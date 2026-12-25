@@ -2,6 +2,7 @@
 import os
 import json
 import re
+from difflib import SequenceMatcher
 
 from dotenv import load_dotenv
 from groq import Groq, RateLimitError
@@ -12,7 +13,7 @@ load_dotenv()
 
 router = APIRouter()
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 GROQ_MODEL = os.getenv(
     "GROQ_MODEL",
@@ -27,11 +28,18 @@ class ScriptwriterRequest(BaseModel):
     hook_idea: str = Field(min_length=5)
 
     evidence_status: str = "UNVERIFIED"
+
     verification_report: str = Field(min_length=10)
 
-    unsupported_details: list[str] = Field(default_factory=list)
+    unsupported_details: list[str] = Field(
+        default_factory=list
+    )
 
-    target_duration: int = Field(default=55, ge=45, le=60)
+    target_duration: int = Field(
+        default=55,
+        ge=45,
+        le=60
+    )
 
 
 def build_prompt(request):
@@ -43,102 +51,158 @@ BRAND:
 KICKTALE – Every Goal Has a Story.
 
 YOUR TASK:
-Write an engaging, cinematic football YouTube Shorts script.
+Create an engaging, accurate and cinematic football
+YouTube Shorts script.
 
 SELECTED STORY:
-Headline: {request.headline}
+{request.headline}
 
-Summary:
+STORY SUMMARY:
 {request.story_summary}
 
-Story angle:
+STORY ANGLE:
 {request.story_angle}
 
-Suggested hook:
+SUGGESTED HOOK:
 {request.hook_idea}
 
-Evidence status:
+EVIDENCE STATUS:
 {request.evidence_status}
 
-Verification report:
-{request.verification_report[:7000]}
+VERIFICATION REPORT:
+{request.verification_report[:8000]}
 
-Unsupported details:
+UNSUPPORTED DETAILS:
 {json.dumps(request.unsupported_details)}
 
-Target duration:
+TARGET DURATION:
 {request.target_duration} seconds.
 
-SCRIPT REQUIREMENTS:
+==================================================
+1. STRICT FACTUAL ACCURACY
+==================================================
 
-1. VIDEO FORMAT
-- Vertical YouTube Shorts.
-- Target duration: {request.target_duration} seconds.
-- Approximately 110–135 spoken words.
-- Natural English narration.
-- Suitable for cinematic AI voiceover.
+The verification report is your factual reference.
 
+- Use only claims supported by the supplied evidence.
+- Never invent dates, scores, statistics, transfer fees,
+  quotations, player identities or match events.
+- Do not assume that a suggested story angle is factual.
+- Do not present rumours as confirmed transfers.
+- Do not invent a player's personal struggles or emotions.
+- Do not invent a dramatic turning point.
+- If a claim is not supported, omit it or flag it.
+- If evidence is insufficient, explain this in warnings.
+- Do not use general knowledge to override the supplied
+  verification report.
+
+IMPORTANT:
+A story marked CONFIRMED does not mean every possible
+detail about that story is confirmed.
+
+==================================================
 2. STORY STRUCTURE
+==================================================
 
-HOOK (0–3 seconds):
-Start with a powerful curiosity-driven opening.
+Create a 45–60 second script.
+
+HOOK:
+A strong curiosity-driven opening.
 
 CONTEXT:
 Introduce the player, club or event.
 
 DEVELOPMENT:
-Explain the important events and build emotional interest.
+Explain the important events.
 
 TURNING POINT:
-Present the most surprising or meaningful moment.
+Describe the verified defining moment.
 
 ENDING:
-Finish with a memorable conclusion or question.
+Deliver a memorable conclusion or question.
 
-3. FACTUAL ACCURACY
-- Use only facts supported by the supplied information.
-- Never invent statistics, dates, quotes or events.
-- Never present rumours as confirmed transfers.
-- Never invent a player's identity.
-- Never invent a dramatic backstory.
-- If evidence is insufficient, clearly state this in warnings.
-- Do not invent facts to reach the target duration.
+Use natural spoken English.
 
-4. VISUAL PLANNING
+Aim for approximately 105–135 spoken words.
+Do not invent facts to reach the word target.
+
+==================================================
+3. SCENE PLANNING
+==================================================
 
 Create 6–8 scenes.
 
-For every scene include:
-- Approximate timestamp.
-- Narration.
-- Visual description.
-- On-screen caption.
-- Visual asset type.
+Each scene must contain:
+- Scene number
+- Timestamp
+- Narration
+- Visual description
+- On-screen caption
+- Visual asset type
 
-Use only:
-AI_GENERATED,
-LICENSED_STOCK,
-PUBLIC_DOMAIN,
-ORIGINAL_GRAPHIC,
-or FOOTAGE_REQUIRING_LICENSE.
+IMPORTANT:
+- Scene narration must be a segment of the full narration.
+- Do not repeat the same narration in multiple scenes.
+- Keep scenes in chronological order where appropriate.
+- Do not show an event that did not happen.
+- Do not portray AI-generated imagery as authentic
+  historical match footage.
+- Do not suggest unlicensed broadcast footage as
+  ready-to-use material.
 
-Do not recommend unauthorized broadcast footage.
+Allowed visual asset types:
 
-5. VOICEOVER
-- Write narration in natural spoken English.
-- Avoid difficult words and unnecessary statistics.
-- Use short, powerful sentences.
-- Do not include scene directions in narration.
+AI_GENERATED
+LICENSED_STOCK
+PUBLIC_DOMAIN
+ORIGINAL_GRAPHIC
+FOOTAGE_REQUIRING_LICENSE
 
-6. FINAL REVIEW
-Include:
-- Estimated duration.
-- Approximate spoken word count.
-- Evidence status.
-- Claims requiring human review.
-- Editorial warnings.
+==================================================
+4. COPYRIGHT AND VISUAL SAFETY
+==================================================
 
-Return ONLY valid JSON in this structure:
+Never recommend unauthorized use of:
+- Television broadcasts
+- Match highlights
+- Copyrighted photographs
+- Club promotional footage
+
+If a specific historical match moment is important,
+recommend an original graphic or licensed footage.
+
+AI-generated historical recreations must not be
+presented as genuine archival footage.
+
+==================================================
+5. HUMAN FACT CHECKING
+==================================================
+
+Include important claims requiring human review.
+
+Always flag specific:
+- Dates
+- Transfer fees
+- Match scores
+- Goal statistics
+- Records
+- Historical milestones
+- Direct quotations
+- Player career details
+
+Flag these for final source checking, even when
+the supplied verification report supports them.
+
+If the story is REPORTED, RUMOUR or UNVERIFIED,
+clearly flag the entire story for human review.
+
+==================================================
+6. OUTPUT FORMAT
+==================================================
+
+Return ONLY valid JSON.
+
+Use this structure:
 
 {{
   "headline": "",
@@ -158,7 +222,7 @@ Return ONLY valid JSON in this structure:
   "scenes": [
     {{
       "scene_number": 1,
-      "timestamp": "0-5 seconds",
+      "timestamp": "0-6 seconds",
       "narration": "",
       "visual_description": "",
       "on_screen_caption": "",
@@ -191,13 +255,76 @@ def extract_json(text):
     return json.loads(text[start:end + 1])
 
 
+def normalize_text(text):
+
+    text = str(text).lower()
+
+    text = re.sub(r"[^a-z0-9\s]", "", text)
+
+    return " ".join(text.split())
+
+
+def similar_text(text_a, text_b):
+
+    a = normalize_text(text_a)
+    b = normalize_text(text_b)
+
+    if not a or not b:
+        return False
+
+    return SequenceMatcher(None, a, b).ratio() >= 0.90
+
+
+def find_review_items(narration):
+
+    review_items = []
+
+    # Dates, years, numerical statistics and amounts.
+    patterns = [
+        r"\b\d{1,2}(?:st|nd|rd|th)?\s+"
+        r"(?:January|February|March|April|May|June|"
+        r"July|August|September|October|November|December)"
+        r"\s+\d{4}\b",
+
+        r"\b(?:January|February|March|April|May|June|"
+        r"July|August|September|October|November|December)"
+        r"\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}\b",
+
+        r"\b(?:19|20)\d{2}\b",
+
+        r"\b\d+(?:\.\d+)?\s*"
+        r"(?:million|billion|thousand|goals?|matches?|"
+        r"games?|years?|consecutive|percent|%)\b",
+
+        r"£\s?\d+(?:\.\d+)?\s*(?:million|m|thousand|k)?",
+
+        r"€\s?\d+(?:\.\d+)?\s*(?:million|m|thousand|k)?",
+
+        r"\$\s?\d+(?:\.\d+)?\s*(?:million|m|thousand|k)?"
+    ]
+
+    for pattern in patterns:
+
+        matches = re.findall(
+            pattern,
+            narration,
+            flags=re.IGNORECASE
+        )
+
+        review_items.extend(matches)
+
+    return list(dict.fromkeys(review_items))
+
+
 def validate_script(data, request):
 
     if not isinstance(data, dict):
         raise ValueError("AI response must be a JSON object.")
 
     data["headline"] = request.headline
+
     data["video_format"] = "YouTube Shorts"
+
     data["target_duration_seconds"] = request.target_duration
 
     allowed_statuses = [
@@ -209,7 +336,10 @@ def validate_script(data, request):
     ]
 
     evidence_status = str(
-        data.get("evidence_status", request.evidence_status)
+        data.get(
+            "evidence_status",
+            request.evidence_status
+        )
     ).upper()
 
     if evidence_status not in allowed_statuses:
@@ -222,10 +352,12 @@ def validate_script(data, request):
     if not isinstance(script, dict):
         raise ValueError("Invalid script structure.")
 
-    narration = str(script.get("full_narration", "")).strip()
+    narration = str(
+        script.get("full_narration", "")
+    ).strip()
 
     if not narration:
-        raise ValueError("The AI did not generate narration.")
+        raise ValueError("No narration was generated.")
 
     word_count = len(narration.split())
 
@@ -235,6 +367,9 @@ def validate_script(data, request):
         word_count / 2.3
     )
 
+    data["script"] = script
+
+    # Validate scenes.
     scenes = data.get("scenes", [])
 
     if not isinstance(scenes, list):
@@ -248,13 +383,48 @@ def validate_script(data, request):
         "FOOTAGE_REQUIRING_LICENSE"
     ]
 
+    valid_scenes = []
+    warnings = data.get("editorial_warnings", [])
+
+    if not isinstance(warnings, list):
+        warnings = []
+
+    previous_narrations = []
+
     for scene in scenes:
 
         if not isinstance(scene, dict):
             continue
 
+        scene_narration = str(
+            scene.get("narration", "")
+        ).strip()
+
+        if not scene_narration:
+            warnings.append(
+                "A scene has missing narration."
+            )
+            continue
+
+        # Detect repeated narration.
+        duplicate = any(
+            similar_text(scene_narration, previous)
+            for previous in previous_narrations
+        )
+
+        if duplicate:
+            warnings.append(
+                f"Possible repeated narration in scene "
+                f"{scene.get('scene_number', '?')}."
+            )
+
+        previous_narrations.append(scene_narration)
+
         asset_type = str(
-            scene.get("visual_asset_type", "AI_GENERATED")
+            scene.get(
+                "visual_asset_type",
+                "AI_GENERATED"
+            )
         ).upper()
 
         if asset_type not in allowed_visual_types:
@@ -262,43 +432,76 @@ def validate_script(data, request):
 
         scene["visual_asset_type"] = asset_type
 
-    data["scenes"] = scenes
+        valid_scenes.append(scene)
 
+    data["scenes"] = valid_scenes
+
+    if len(valid_scenes) < 6 or len(valid_scenes) > 8:
+        warnings.append(
+            "The script should normally contain 6–8 scenes."
+        )
+
+    # Review important numerical and historical details.
     review_claims = data.get(
-        "claims_requiring_human_review", []
+        "claims_requiring_human_review",
+        []
     )
 
     if not isinstance(review_claims, list):
         review_claims = []
 
-    # Uncertain stories must be reviewed before production.
-    if evidence_status in ["REPORTED", "RUMOUR", "UNVERIFIED"]:
-        review_claims.append(
-            "Review the underlying story and supporting evidence before production."
-        )
+    review_claims.extend(
+        find_review_items(narration)
+    )
 
-    review_claims.extend(request.unsupported_details)
+    review_claims.extend(
+        request.unsupported_details
+    )
+
+    if evidence_status in [
+        "REPORTED",
+        "RUMOUR",
+        "UNVERIFIED"
+    ]:
+        review_claims.append(
+            "Review the entire story against reliable sources "
+            "before production."
+        )
 
     data["claims_requiring_human_review"] = list(
         dict.fromkeys(review_claims)
     )
 
-    warnings = data.get("editorial_warnings", [])
+    production_notes = data.get(
+        "production_notes",
+        []
+    )
 
-    if not isinstance(warnings, list):
-        warnings = []
+    if not isinstance(production_notes, list):
+        production_notes = []
+
+    for scene in valid_scenes:
+
+        if scene["visual_asset_type"] == "FOOTAGE_REQUIRING_LICENSE":
+
+            production_notes.append(
+                "Obtain appropriate licensing before using "
+                "broadcast or copyrighted footage."
+            )
+
+    data["production_notes"] = list(
+        dict.fromkeys(production_notes)
+    )
 
     if word_count < 90 or word_count > 150:
         warnings.append(
-            "Narration word count is outside the recommended range. Review pacing."
+            "Narration word count is outside the recommended "
+            "90–150 word range. Review pacing."
         )
 
-    if len(scenes) < 6 or len(scenes) > 8:
-        warnings.append(
-            "Scene count should normally be between 6 and 8."
-        )
-
-    data["editorial_warnings"] = warnings
+    data["editorial_warnings"] = list(
+        dict.fromkeys(warnings)
+    )
 
     data["human_approval_required"] = True
 
@@ -328,8 +531,9 @@ def write_script(request: ScriptwriterRequest):
                 {
                     "role": "system",
                     "content": (
-                        "You are a professional cinematic football "
-                        "scriptwriter. Return valid JSON only."
+                        "You are a strict professional football "
+                        "scriptwriter. Accuracy is more important "
+                        "than drama. Return valid JSON only."
                     )
                 },
                 {
@@ -337,9 +541,11 @@ def write_script(request: ScriptwriterRequest):
                     "content": prompt
                 }
             ],
-            temperature=0.5,
+            temperature=0.2,
             max_tokens=3500,
-            response_format={"type": "json_object"}
+            response_format={
+                "type": "json_object"
+            }
         )
 
         ai_text = response.choices[0].message.content
@@ -360,6 +566,7 @@ def write_script(request: ScriptwriterRequest):
         }
 
     except RateLimitError:
+
         raise HTTPException(
             status_code=429,
             detail="Groq rate limit reached. Please try again later."
@@ -369,6 +576,7 @@ def write_script(request: ScriptwriterRequest):
         raise
 
     except Exception as error:
+
         raise HTTPException(
             status_code=500,
             detail=f"Script generation failed: {str(error)}"
