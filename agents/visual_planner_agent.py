@@ -183,7 +183,7 @@ Return valid JSON only, using this structure:
 
     for asset in assets:
         if asset.get("recommended_asset_type") not in allowed_types:
-            asset["recommended_asset_type"] = "NEEDS_ASSET"
+            asset["recommended_asset_type"] = "STOCK_IMAGE"
 
         if asset.get("asset_status") not in allowed_statuses:
             asset["asset_status"] = "LICENSE_CHECK_REQUIRED"
