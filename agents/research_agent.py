@@ -5,13 +5,10 @@ import html
 import json
 import calendar
 from datetime import datetime, timedelta, timezone
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from difflib import SequenceMatcher
 from urllib.parse import quote, urlparse
 
 import feedparser
-import requests
-from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from groq import Groq, RateLimitError
 from fastapi import APIRouter, HTTPException
@@ -21,22 +18,15 @@ load_dotenv()
 
 router = APIRouter()
 
-APP_VERSION = "9.0.0"
+APP_VERSION = "9.1.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
-REQUEST_TIMEOUT = 15
-MAX_ARTICLE_LENGTH = 2200
-MAX_WORKERS = 6
+# Strict limits to control Groq token consumption.
+AI_ARTICLES_PER_CATEGORY = 3
+MAX_SUMMARY_LENGTH = 280
+AI_MAX_TOKENS = 400
 
-HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 Chrome/120 Safari/537.36"
-    )
-}
-
-# KICKTALE's seven universal storytelling categories.
 CATEGORIES = {
     "AI_AND_TECHNOLOGY": {
         "name": "AI and Technology",
@@ -91,16 +81,10 @@ CATEGORIES = {
 
 
 class ResearchRequest(BaseModel):
-    # These fields are retained for compatibility.
-    # The agent researches all seven categories regardless.
     category: str | None = None
     niche: str | None = None
-
     limit: int = Field(default=6, ge=3, le=12)
     days_back: int = Field(default=7, ge=1, le=30)
-
-    # Examples: US, GB, NP, IN.
-    # Empty means worldwide.
     trend_geo: str = Field(default="", max_length=2)
 
 
@@ -139,12 +123,10 @@ def is_duplicate(article, existing):
     title = article["title"].lower()
 
     for old in existing:
-        old_title = old["title"].lower()
-
         similarity = SequenceMatcher(
             None,
             title,
-            old_title
+            old["title"].lower()
         ).ratio()
 
         if similarity >= 0.86:
@@ -153,31 +135,8 @@ def is_duplicate(article, existing):
     return False
 
 
-def resolve_url(url):
-    try:
-        response = requests.get(
-            url,
-            headers=HEADERS,
-            timeout=8,
-            allow_redirects=True,
-            stream=True
-        )
-
-        final_url = response.url
-        response.close()
-
-        if final_url and "news.google.com" not in final_url:
-            return final_url
-
-    except Exception:
-        pass
-
-    return url
-
-
 def collect_category_articles(category_key, limit, days_back):
     category = CATEGORIES[category_key]
-
     articles = []
 
     now = datetime.now(timezone.utc)
@@ -199,14 +158,13 @@ def collect_category_articles(category_key, limit, days_back):
 
             for entry in feed.entries:
                 title = clean_text(entry.get("title", ""))
-                article_url = entry.get("link", "")
+                url = entry.get("link", "")
 
-                if not title or not article_url:
+                if not title or not url:
                     continue
 
                 published = parse_date(entry)
 
-                # Do not invent dates for undated articles.
                 if not published:
                     continue
 
@@ -216,18 +174,16 @@ def collect_category_articles(category_key, limit, days_back):
                 if published > now + timedelta(days=1):
                     continue
 
-                publisher_url = resolve_url(article_url)
-
                 article = {
                     "category": category_key,
                     "category_name": category["name"],
                     "title": title,
-                    "url": publisher_url,
+                    "url": url,
                     "published": published.isoformat(),
                     "summary": clean_text(
                         entry.get("summary", "")
                     )[:900],
-                    "source": get_domain(publisher_url),
+                    "source": get_domain(url),
                     "_date": published
                 }
 
@@ -289,106 +245,6 @@ def collect_all_categories(limit, days_back):
     return unique_articles
 
 
-def extract_article(article):
-    try:
-        response = requests.get(
-            article["url"],
-            headers=HEADERS,
-            timeout=REQUEST_TIMEOUT
-        )
-
-        response.raise_for_status()
-
-        soup = BeautifulSoup(
-            response.text,
-            "html.parser"
-        )
-
-        for element in soup([
-            "script", "style", "nav", "footer",
-            "header", "aside", "form", "noscript"
-        ]):
-            element.decompose()
-
-        selectors = [
-            "article",
-            '[itemprop="articleBody"]',
-            ".article-body",
-            ".article-content",
-            ".story-body",
-            ".post-content",
-            ".entry-content",
-            "main"
-        ]
-
-        content = ""
-
-        for selector in selectors:
-            element = soup.select_one(selector)
-
-            if element:
-                paragraphs = element.find_all("p")
-
-                candidate = " ".join(
-                    clean_text(p.get_text(" "))
-                    for p in paragraphs
-                )
-
-                if len(candidate) > len(content):
-                    content = candidate
-
-        if len(content) < 150:
-            paragraphs = soup.find_all("p")
-
-            content = " ".join(
-                clean_text(p.get_text(" "))
-                for p in paragraphs
-            )
-
-        content = re.sub(r"\s+", " ", content).strip()
-
-        if len(content) >= 150:
-            article["full_text"] = content[:MAX_ARTICLE_LENGTH]
-            article["extraction_status"] = "full_text_extracted"
-        else:
-            article["full_text"] = article["summary"]
-            article["extraction_status"] = "summary_only"
-
-    except Exception as error:
-        print(
-            f"Article extraction failed: {article['url']} "
-            f"| {error}"
-        )
-
-        article["full_text"] = article["summary"]
-        article["extraction_status"] = "summary_only"
-
-    return article
-
-
-def extract_articles(articles):
-    results = []
-
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
-        futures = [
-            executor.submit(extract_article, article)
-            for article in articles
-        ]
-
-        for future in as_completed(futures):
-            try:
-                results.append(future.result())
-            except Exception as error:
-                print(f"Extraction task error: {error}")
-
-    results.sort(
-        key=lambda item: item["published"],
-        reverse=True
-    )
-
-    return results
-
-
 def parse_json_response(content):
     content = (content or "").strip()
 
@@ -397,12 +253,10 @@ def parse_json_response(content):
         "",
         content
     )
-
     content = re.sub(r"```$", "", content).strip()
 
     try:
         return json.loads(content)
-
     except json.JSONDecodeError:
         start = content.find("{")
         end = content.rfind("}")
@@ -410,81 +264,68 @@ def parse_json_response(content):
         if start >= 0 and end > start:
             return json.loads(content[start:end + 1])
 
-        raise ValueError(
-            "AI did not return valid JSON."
-        )
+        raise ValueError("AI did not return valid JSON.")
 
 
-def build_article_material(articles):
-    material = []
+def analyze_one_category(client, category_key, articles):
+    """
+    Analyze one category at a time.
+    Only three compact article summaries are sent to Groq.
+    """
 
-    for index, article in enumerate(articles, start=1):
-        material.append({
-            "article_number": index,
-            "category": article["category"],
-            "category_name": article["category_name"],
-            "title": article["title"],
-            "source": article["source"],
+    category = CATEGORIES[category_key]
+
+    selected_articles = articles[:AI_ARTICLES_PER_CATEGORY]
+
+    if not selected_articles:
+        return None
+
+    compact_material = []
+
+    for index, article in enumerate(selected_articles, start=1):
+        compact_material.append({
+            "number": index,
+            "title": article["title"][:180],
+            "source": article["source"][:100],
             "published": article["published"],
-            "content": article.get(
-                "full_text",
-                article["summary"]
-            )[:1500],
-            "extraction_status": article["extraction_status"],
-            "url": article["url"]
+            "summary": (
+                article.get("summary", "")[:MAX_SUMMARY_LENGTH]
+            )
         })
 
-    return material
+    system_prompt = """
+You are KICKTALE's professional story research analyst.
 
-
-def discover_story_candidates(client, articles, days_back):
-    material = build_article_material(articles)
-
-    instructions = """
-You are KICKTALE's Universal Story Research Analyst.
-
-Identify the strongest DISTINCT story opportunity in each
-of the seven supplied categories.
-
-Categories:
-AI_AND_TECHNOLOGY
-HISTORY
-GHOST_AND_PARANORMAL
-SCIENCE_AND_SPACE
-NATURE_AND_ANIMALS
-MYSTERIES
-UNBELIEVABLE_REAL_STORIES
+Analyze the supplied news articles and identify the strongest
+specific storytelling opportunity in this category.
 
 RULES:
-
-1. Use only the supplied article material.
-2. Never invent events, facts, statistics or quotes.
-3. Do not treat repeated articles as independent confirmation.
-4. Distinguish a new event from an old event receiving new coverage.
-5. Never present rumours as established facts.
-6. Paranormal reports must be described as claims or reports,
-   not proof of supernatural activity.
-7. Prefer specific stories over broad subjects.
-8. A category may have no suitable candidate.
-9. Source article numbers must exist in the supplied material.
+1. Use only supplied information.
+2. Never invent facts, dates, statistics or quotations.
+3. Do not treat repeated coverage as independent confirmation.
+4. Distinguish a recent event from an old event receiving new coverage.
+5. Do not present rumours as established facts.
+6. Paranormal stories must be described as claims or reports,
+   never as proof of supernatural activity.
+7. Prefer specific, interesting stories with a clear narrative.
+8. If no suitable story exists, return an empty candidates list.
+9. Article numbers must match the supplied articles.
 10. Editorial potential is an estimate, not a prediction of virality.
 
-Return JSON only:
-
+Return JSON only, using this structure:
 {
   "candidates": [
     {
-      "category": "HISTORY",
       "topic": "Specific story topic",
       "suggested_title": "Interesting video title",
       "story_summary": "What happened",
-      "why_people_may_care": "Audience curiosity",
+      "why_people_may_care": "Why the audience may care",
       "hook": "Opening hook",
       "unique_angle": "Best storytelling angle",
-      "trend_keyword": "Short Google Trends search phrase",
+      "trend_keyword": "Short search phrase",
       "source_article_numbers": [1, 2],
       "supported_claims": ["Supported claim"],
-      "claims_to_verify": ["Claim requiring further checking"],
+      "claims_to_verify": ["Claim requiring verification"],
       "evidence_quality": "Strong, Moderate, or Weak",
       "editorial_potential_score": 75,
       "editorial_reason": "Reason for the score"
@@ -492,28 +333,23 @@ Return JSON only:
   ]
 }
 
-Return no more than one candidate per category.
-Do not invent a candidate for a category without suitable articles.
+Return no more than one candidate.
 """
+
+    user_prompt = (
+        f"Category: {category['name']}\n"
+        f"Research articles:\n"
+        f"{json.dumps(compact_material, ensure_ascii=False)}"
+    )
 
     response = client.chat.completions.create(
         model=GROQ_MODEL,
         messages=[
-            {
-                "role": "system",
-                "content": instructions
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"Research period: {days_back} days.\n"
-                    f"Articles:\n"
-                    f"{json.dumps(material, ensure_ascii=False)}"
-                )
-            }
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt}
         ],
         temperature=0.2,
-        max_tokens=3500
+        max_tokens=AI_MAX_TOKENS
     )
 
     parsed = parse_json_response(
@@ -522,54 +358,85 @@ Do not invent a candidate for a category without suitable articles.
 
     candidates = parsed.get("candidates", [])
 
-    valid_candidates = []
-    existing_categories = set()
+    if not candidates:
+        return None
 
-    for candidate in candidates:
-        category = candidate.get("category")
+    candidate = candidates[0]
 
-        if category not in CATEGORIES:
-            continue
+    valid_numbers = []
 
-        if category in existing_categories:
-            continue
+    for number in candidate.get("source_article_numbers", []):
+        if (
+            isinstance(number, int)
+            and 1 <= number <= len(selected_articles)
+        ):
+            valid_numbers.append(number)
 
-        numbers = candidate.get(
-            "source_article_numbers",
-            []
+    if not valid_numbers:
+        return None
+
+    candidate["category"] = category_key
+    candidate["category_name"] = category["name"]
+    candidate["source_article_numbers"] = valid_numbers
+
+    try:
+        score = float(
+            candidate.get("editorial_potential_score", 50)
         )
+    except (TypeError, ValueError):
+        score = 50
 
-        valid_numbers = []
+    candidate["editorial_potential_score"] = max(
+        0,
+        min(100, score)
+    )
 
-        for number in numbers:
-            if (
-                isinstance(number, int)
-                and 1 <= number <= len(articles)
-                and articles[number - 1]["category"] == category
-            ):
-                valid_numbers.append(number)
+    candidate["_related_articles"] = [
+        selected_articles[number - 1]
+        for number in valid_numbers
+    ]
 
-        if not valid_numbers:
+    return candidate
+
+
+def discover_story_candidates(client, articles):
+    """
+    Seven small AI requests instead of one oversized request.
+    """
+
+    candidates = []
+
+    for category_key in CATEGORIES:
+        category_articles = [
+            article for article in articles
+            if article["category"] == category_key
+        ]
+
+        if not category_articles:
+            print(f"No articles to analyze: {category_key}")
             continue
-
-        candidate["source_article_numbers"] = valid_numbers
 
         try:
-            score = float(
-                candidate.get("editorial_potential_score", 50)
+            print(f"Analyzing category: {category_key}")
+
+            candidate = analyze_one_category(
+                client,
+                category_key,
+                category_articles
             )
-        except (TypeError, ValueError):
-            score = 50
 
-        candidate["editorial_potential_score"] = max(
-            0,
-            min(100, score)
-        )
+            if candidate:
+                candidates.append(candidate)
+                print(f"Candidate found: {candidate.get('topic')}")
+            else:
+                print(f"No suitable candidate: {category_key}")
 
-        valid_candidates.append(candidate)
-        existing_categories.add(category)
+        except Exception as error:
+            print(
+                f"AI analysis failed for {category_key}: {error}"
+            )
 
-    return valid_candidates
+    return candidates
 
 
 def get_google_trends_data(candidates, geo=""):
@@ -593,8 +460,6 @@ def get_google_trends_data(candidates, geo=""):
             backoff_factor=0.2
         )
 
-        # Query each candidate separately against a shared anchor.
-        # This avoids comparing unrelated Google Trends batches.
         for candidate in candidates:
             keyword = clean_text(
                 candidate.get("trend_keyword", "")
@@ -605,10 +470,7 @@ def get_google_trends_data(candidates, geo=""):
                     candidate.get("topic", "")
                 )[:80]
 
-            if not keyword:
-                continue
-
-            if keyword.lower() == "news":
+            if not keyword or keyword.lower() == "news":
                 continue
 
             try:
@@ -624,9 +486,7 @@ def get_google_trends_data(candidates, geo=""):
                     continue
 
                 if "isPartial" in frame.columns:
-                    frame = frame.drop(
-                        columns=["isPartial"]
-                    )
+                    frame = frame.drop(columns=["isPartial"])
 
                 if keyword not in frame.columns:
                     continue
@@ -638,20 +498,14 @@ def get_google_trends_data(candidates, geo=""):
                     continue
 
                 midpoint = max(1, len(frame.index) // 2)
-
                 earlier = frame.iloc[:midpoint]
                 recent = frame.iloc[midpoint:]
 
                 if recent.empty:
                     recent = frame.tail(1)
 
-                keyword_recent = float(
-                    recent[keyword].mean()
-                )
-
-                anchor_recent = float(
-                    recent["news"].mean()
-                )
+                keyword_recent = float(recent[keyword].mean())
+                anchor_recent = float(recent["news"].mean())
 
                 keyword_earlier = (
                     float(earlier[keyword].mean())
@@ -680,7 +534,6 @@ def get_google_trends_data(candidates, geo=""):
                     earlier_ratio = (
                         keyword_earlier / anchor_earlier
                     )
-
                     recent_ratio = (
                         keyword_recent / anchor_recent
                     )
@@ -733,17 +586,13 @@ def get_google_trends_data(candidates, geo=""):
 
 def calculate_candidate_metrics(
     candidate,
-    articles,
     trends,
     days_back
 ):
-    numbers = candidate["source_article_numbers"]
-
-    related_articles = [
-        articles[number - 1]
-        for number in numbers
-        if 1 <= number <= len(articles)
-    ]
+    related_articles = candidate.pop(
+        "_related_articles",
+        []
+    )
 
     domains = {
         article["source"]
@@ -755,15 +604,8 @@ def calculate_candidate_metrics(
     coverage_count = len(related_articles)
     source_count = len(domains)
 
-    coverage_score = min(
-        100,
-        coverage_count * 20
-    )
-
-    diversity_score = min(
-        100,
-        source_count * 25
-    )
+    coverage_score = min(100, coverage_count * 25)
+    diversity_score = min(100, source_count * 25)
 
     now = datetime.now(timezone.utc)
     ages = []
@@ -815,13 +657,10 @@ def calculate_candidate_metrics(
 
         momentum = trend.get("momentum_percent")
 
-        if momentum is None:
-            momentum_score = 50
-        else:
-            momentum_score = max(
-                0,
-                min(100, 50 + float(momentum) * 0.5)
-            )
+        momentum_score = (
+            50 if momentum is None
+            else max(0, min(100, 50 + float(momentum) * 0.5))
+        )
 
         score = (
             interest_score * 0.30
@@ -835,7 +674,6 @@ def calculate_candidate_metrics(
         scoring_method = "trend_data_available"
 
     else:
-        # No trend data: do not fabricate a trend score.
         score = (
             coverage_score * 0.25
             + diversity_score * 0.15
@@ -875,14 +713,13 @@ def calculate_candidate_metrics(
     return candidate
 
 
-def rank_candidates(candidates, articles, trends, days_back):
+def rank_candidates(candidates, trends, days_back):
     ranked = []
 
     for candidate in candidates:
         ranked.append(
             calculate_candidate_metrics(
                 candidate,
-                articles,
                 trends,
                 days_back
             )
@@ -912,9 +749,9 @@ def research_trends(request: ResearchRequest):
         )
 
     try:
-        print("KICKTALE Research Agent v9.0 started.")
+        print(f"KICKTALE Research Agent v{APP_VERSION} started.")
 
-        # STEP 1: Search all seven categories.
+        # STEP 1: Collect articles across all seven categories.
         articles = collect_all_categories(
             request.limit,
             request.days_back
@@ -933,21 +770,12 @@ def research_trends(request: ResearchRequest):
             f"Total unique articles collected: {len(articles)}"
         )
 
-        # STEP 2: Extract available article content.
-        extracted_articles = extract_articles(articles)
-
-        full_text_count = sum(
-            1 for article in extracted_articles
-            if article["extraction_status"] == "full_text_extracted"
-        )
-
-        # STEP 3: Identify story opportunities.
+        # STEP 2: Analyze categories using compact batches.
         client = Groq(api_key=api_key)
 
         candidates = discover_story_candidates(
             client,
-            extracted_articles,
-            request.days_back
+            articles
         )
 
         if not candidates:
@@ -959,16 +787,15 @@ def research_trends(request: ResearchRequest):
                 )
             )
 
-        # STEP 4: Collect Google Trends signals.
+        # STEP 3: Collect optional Google Trends signals.
         trends = get_google_trends_data(
             candidates,
             request.trend_geo.upper()
         )
 
-        # STEP 5: Rank candidates.
+        # STEP 4: Score and rank candidates.
         ranked_candidates = rank_candidates(
             candidates,
-            extracted_articles,
             trends,
             request.days_back
         )
@@ -981,7 +808,6 @@ def research_trends(request: ResearchRequest):
 
         winner = ranked_candidates[0]
 
-        # STEP 6: Estimate evidence confidence.
         source_count = winner["metrics"]["distinct_source_domains"]
         coverage_count = winner["metrics"]["news_coverage_count"]
         evidence = winner.get("evidence_quality", "Weak")
@@ -992,10 +818,8 @@ def research_trends(request: ResearchRequest):
             and evidence == "Strong"
         ):
             confidence = "High"
-
         elif source_count >= 2 and evidence != "Weak":
             confidence = "Moderate"
-
         else:
             confidence = "Low"
 
@@ -1003,19 +827,14 @@ def research_trends(request: ResearchRequest):
 
         category_counts = {
             category: sum(
-                1 for article in extracted_articles
+                1 for article in articles
                 if article["category"] == category
             )
             for category in CATEGORIES
         }
 
-        print(
-            f"Selected story: {winner.get('topic')}"
-        )
-
-        print(
-            f"Selected category: {winner.get('category')}"
-        )
+        print(f"Selected story: {winner.get('topic')}")
+        print(f"Selected category: {winner.get('category')}")
 
         return {
             "brand": BRAND,
@@ -1025,20 +844,15 @@ def research_trends(request: ResearchRequest):
             ),
             "version": APP_VERSION,
             "status": "completed",
-
             "research_period_days": request.days_back,
-
             "categories_researched": list(CATEGORIES.keys()),
             "category_article_counts": category_counts,
-
-            "articles_found": len(extracted_articles),
-            "full_text_extracted": full_text_count,
-            "summary_only": (
-                len(extracted_articles) - full_text_count
+            "articles_found": len(articles),
+            "ai_analysis_strategy": (
+                "One compact AI request per category; "
+                "maximum three article summaries per request."
             ),
-
             "story_candidates_found": len(ranked_candidates),
-
             "trend_research": {
                 "provider": "Google Trends",
                 "available": trends["available"],
@@ -1052,26 +866,20 @@ def research_trends(request: ResearchRequest):
                     "engagement or guaranteed virality."
                 )
             },
-
             "selected_category": winner["category"],
             "selected_category_name": CATEGORIES[
                 winner["category"]
             ]["name"],
-
             "selected_story": winner,
-
             "selection_explanation": (
-                "The winner was ranked using available search-interest, "
-                "news coverage, source diversity, freshness and "
-                "editorial potential signals. Missing trend data "
+                "Candidates were compared using available search "
+                "interest, news coverage, source diversity, freshness "
+                "and editorial potential. Missing trend data "
                 "was not fabricated."
             ),
-
             "ranked_candidates": ranked_candidates,
-
             "human_approval_required": True,
-
-            "source_material": extracted_articles
+            "source_material": articles
         }
 
     except RateLimitError as error:
@@ -1079,14 +887,16 @@ def research_trends(request: ResearchRequest):
 
         raise HTTPException(
             status_code=429,
-            detail="Groq rate limit reached. Please try again later."
+            detail=(
+                "Groq rate limit reached. Please wait and try again."
+            )
         )
 
     except HTTPException:
         raise
 
     except Exception as error:
-        print(f"Research Agent error: {error}")
+        print(f"Research Agent v{APP_VERSION} error: {error}")
 
         raise HTTPException(
             status_code=500,
