@@ -22,7 +22,8 @@ load_dotenv()
 
 router = APIRouter()
 
-APP_VERSION = "6.0.0"
+APP_VERSION = "7.0.0"
+
 GROQ_MODEL = os.getenv(
     "GROQ_MODEL",
     "openai/gpt-oss-120b"
@@ -33,7 +34,9 @@ MAX_ARTICLE_LENGTH = 2500
 MAX_WORKERS = 5
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; KICKTALEResearchBot/6.0)"
+    "User-Agent": (
+        "Mozilla/5.0 (compatible; KICKTALE-ResearchBot/7.0)"
+    )
 }
 
 CONFIG_PATH = (
@@ -42,14 +45,19 @@ CONFIG_PATH = (
     / "content_categories.json"
 )
 
+
+# ==================================================
+# 1. CATEGORY SEARCH QUERIES
+# ==================================================
+
 CATEGORY_QUERIES = {
+
     "AI_AND_TECHNOLOGY": (
-        '"artificial intelligence" OR AI OR robotics OR technology'
+        '"artificial intelligence" OR robotics OR technology OR invention'
     ),
 
     "HISTORY": (
-        'history OR archaeology OR ancient civilization '
-        'OR historical discovery'
+        'history OR archaeology OR ancient civilization OR historical discovery'
     ),
 
     "GHOST_AND_PARANORMAL": (
@@ -61,25 +69,22 @@ CATEGORY_QUERIES = {
     ),
 
     "NATURE_AND_ANIMALS": (
-        'wildlife OR animals OR nature OR new species '
-        'OR animal discovery'
+        'wildlife OR animals OR nature OR new species OR animal discovery'
     ),
 
     "MYSTERIES": (
-        'historical mystery OR unexplained mystery '
-        'OR mysterious discovery'
+        'historical mystery OR unexplained mystery OR mysterious discovery'
     ),
 
     "UNBELIEVABLE_REAL_STORIES": (
-        'extraordinary real story OR survival story '
-        'OR unusual true story'
+        'extraordinary real story OR survival story OR unusual true story'
     )
 }
 
 
-# --------------------------------------------------
-# CATEGORY CONFIGURATION
-# --------------------------------------------------
+# ==================================================
+# 2. CATEGORY CONFIGURATION
+# ==================================================
 
 def load_categories():
 
@@ -91,7 +96,7 @@ def load_categories():
         categories = config.get("content_categories", {})
 
         if not categories:
-            raise ValueError("No categories found in configuration.")
+            raise ValueError("No content categories found.")
 
         return categories
 
@@ -102,9 +107,9 @@ def load_categories():
         )
 
 
-# --------------------------------------------------
-# REQUEST MODEL
-# --------------------------------------------------
+# ==================================================
+# 3. REQUEST MODEL
+# ==================================================
 
 class ResearchRequest(BaseModel):
 
@@ -128,9 +133,9 @@ class ResearchRequest(BaseModel):
     )
 
 
-# --------------------------------------------------
-# TEXT HELPERS
-# --------------------------------------------------
+# ==================================================
+# 4. GENERAL HELPERS
+# ==================================================
 
 def clean_text(value):
 
@@ -160,9 +165,9 @@ def build_google_news_url(query):
     )
 
 
-# --------------------------------------------------
-# DATE PARSING
-# --------------------------------------------------
+# ==================================================
+# 5. PUBLICATION DATE PARSER
+# ==================================================
 
 def parse_article_date(entry):
 
@@ -206,7 +211,6 @@ def parse_article_date(entry):
         except (ValueError, TypeError, OverflowError):
             pass
 
-        # Additional ISO date fallback.
         try:
 
             parsed = datetime.fromisoformat(
@@ -227,23 +231,55 @@ def parse_article_date(entry):
     return None
 
 
-# --------------------------------------------------
-# STORY COLLECTION
-# --------------------------------------------------
+# ==================================================
+# 6. BUILD SEARCH QUERIES
+# ==================================================
 
-def collect_stories(category, niche, limit, days_back):
+def build_search_queries(category, niche):
+
+    queries = []
 
     base_query = CATEGORY_QUERIES[category]
 
+    # Search the specific niche independently.
     if niche:
 
-        search_query = f"({base_query}) {niche}"
+        queries.append(niche)
 
-    else:
+    # Search the selected category independently.
+    queries.append(base_query)
 
-        search_query = base_query
+    # Add a combined search as an additional attempt.
+    if niche:
 
-    feed_url = build_google_news_url(search_query)
+        queries.append(
+            f"{niche} {base_query}"
+        )
+
+    # Remove duplicate queries while preserving order.
+    unique_queries = []
+
+    for query in queries:
+
+        query = query.strip()
+
+        if query and query not in unique_queries:
+
+            unique_queries.append(query)
+
+    return unique_queries
+
+
+# ==================================================
+# 7. UNIVERSAL STORY COLLECTION
+# ==================================================
+
+def collect_stories(category, niche, limit, days_back):
+
+    queries = build_search_queries(
+        category,
+        niche
+    )
 
     cutoff = (
         datetime.now(timezone.utc)
@@ -254,126 +290,166 @@ def collect_stories(category, niche, limit, days_back):
 
     articles = {}
 
-    try:
+    successful_searches = 0
 
-        response = requests.get(
-            feed_url,
-            headers=HEADERS,
-            timeout=REQUEST_TIMEOUT
-        )
+    total_feed_entries = 0
 
-        response.raise_for_status()
+    for search_query in queries:
 
-        feed = feedparser.parse(response.content)
+        try:
 
-        if feed.bozo and not feed.entries:
+            feed_url = build_google_news_url(
+                search_query
+            )
+
+            response = requests.get(
+                feed_url,
+                headers=HEADERS,
+                timeout=REQUEST_TIMEOUT
+            )
+
+            response.raise_for_status()
+
+            feed = feedparser.parse(
+                response.content
+            )
+
+            successful_searches += 1
+
+            total_feed_entries += len(feed.entries)
+
+            print(
+                f"KICKTALE Research | "
+                f"Query: {search_query} | "
+                f"Entries: {len(feed.entries)}"
+            )
+
+            for entry in feed.entries:
+
+                url = entry.get("link")
+
+                if not url or url in articles:
+                    continue
+
+                parsed_url = urlparse(url)
+
+                if parsed_url.scheme not in (
+                    "http",
+                    "https"
+                ):
+                    continue
+
+                title = clean_text(
+                    entry.get("title", "")
+                )
+
+                if not title:
+                    continue
+
+                published_date = parse_article_date(
+                    entry
+                )
+
+                # Exclude dated articles outside the requested range.
+                if published_date:
+
+                    if published_date < cutoff:
+                        continue
+
+                    if published_date > now + timedelta(days=1):
+                        continue
+
+                    published_text = published_date.isoformat()
+
+                    date_status = "dated"
+
+                else:
+
+                    # Retain undated articles as fallback candidates.
+                    published_text = "Date unavailable"
+
+                    date_status = "undated"
+
+                source_info = entry.get(
+                    "source",
+                    {}
+                )
+
+                source_name = (
+                    source_info.get("title")
+                    if hasattr(source_info, "get")
+                    else None
+                )
+
+                articles[url] = {
+
+                    "title": title,
+
+                    "url": url,
+
+                    "published": published_text,
+
+                    "summary": clean_text(
+                        entry.get("summary", "")
+                    )[:1000],
+
+                    "source": (
+                        clean_text(source_name)
+                        if source_name
+                        else "Google News RSS"
+                    ),
+
+                    "date_status": date_status,
+
+                    "_date": (
+                        published_date
+                        or datetime.min.replace(
+                            tzinfo=timezone.utc
+                        )
+                    )
+                }
+
+            # Stop when enough candidates are available.
+            if len(articles) >= limit:
+                break
+
+        except Exception as error:
+
+            print(
+                f"KICKTALE Search Error | "
+                f"{search_query}: {error}"
+            )
+
+            continue
+
+    print(
+        f"KICKTALE Research Summary | "
+        f"Successful searches: {successful_searches} | "
+        f"Feed entries: {total_feed_entries} | "
+        f"Unique usable articles: {len(articles)}"
+    )
+
+    if not articles:
+
+        if successful_searches == 0:
 
             raise HTTPException(
                 status_code=502,
-                detail="The research feed returned invalid RSS data."
-            )
-
-        for entry in feed.entries:
-
-            url = entry.get("link")
-
-            if not url or url in articles:
-                continue
-
-            # Accept only HTTP/HTTPS article links.
-            parsed_url = urlparse(url)
-
-            if parsed_url.scheme not in ("http", "https"):
-                continue
-
-            title = clean_text(
-                entry.get("title", "")
-            )
-
-            if not title:
-                continue
-
-            published_date = parse_article_date(entry)
-
-            # Keep dated articles only when they fall
-            # within the requested date range.
-            if published_date:
-
-                if published_date < cutoff:
-                    continue
-
-                if published_date > now + timedelta(days=1):
-                    continue
-
-                published_text = published_date.isoformat()
-
-            else:
-
-                # Keep undated candidates, but clearly
-                # mark their publication date as unknown.
-                published_text = "Date unavailable"
-
-            source_info = entry.get("source", {})
-
-            source_name = (
-                source_info.get("title")
-                if hasattr(source_info, "get")
-                else None
-            )
-
-            articles[url] = {
-
-                "title": title,
-
-                "url": url,
-
-                "published": published_text,
-
-                "summary": clean_text(
-                    entry.get("summary", "")
-                )[:1000],
-
-                "source": (
-                    clean_text(source_name)
-                    if source_name
-                    else "Google News RSS"
-                ),
-
-                "_date": (
-                    published_date
-                    or datetime.min.replace(
-                        tzinfo=timezone.utc
-                    )
-                ),
-
-                "date_status": (
-                    "dated"
-                    if published_date
-                    else "undated"
+                detail=(
+                    "All research feed requests failed. "
+                    "Check Render logs and Google News availability."
                 )
-            }
-
-    except HTTPException:
-        raise
-
-    except requests.RequestException as error:
-
-        print(f"RSS request error: {error}")
+            )
 
         raise HTTPException(
-            status_code=502,
-            detail="Could not connect to the research feed."
+            status_code=404,
+            detail=(
+                f"No usable articles found for {category}. "
+                "Try a broader niche or another category."
+            )
         )
 
-    except Exception as error:
-
-        print(f"Story collection error: {error}")
-
-        raise HTTPException(
-            status_code=502,
-            detail="Story collection failed. Check Render logs."
-        )
-
+    # Prioritize dated articles over undated candidates.
     sorted_articles = sorted(
         articles.values(),
         key=lambda item: (
@@ -392,9 +468,9 @@ def collect_stories(category, niche, limit, days_back):
     return selected
 
 
-# --------------------------------------------------
-# ARTICLE EXTRACTION
-# --------------------------------------------------
+# ==================================================
+# 8. ARTICLE TEXT EXTRACTION
+# ==================================================
 
 def extract_article(article):
 
@@ -428,10 +504,13 @@ def extract_article(article):
         paragraphs = soup.find_all("p")
 
         content = " ".join(
+
             clean_text(
                 paragraph.get_text(" ")
             )
+
             for paragraph in paragraphs
+
         )
 
         content = re.sub(
@@ -483,11 +562,14 @@ def extract_articles(articles):
     ) as executor:
 
         futures = [
+
             executor.submit(
                 extract_article,
                 article
             )
+
             for article in articles
+
         ]
 
         for future in as_completed(futures):
@@ -515,9 +597,9 @@ def extract_articles(articles):
     return results
 
 
-# --------------------------------------------------
-# RESEARCH PROMPT
-# --------------------------------------------------
+# ==================================================
+# 9. GROQ RESEARCH INSTRUCTIONS
+# ==================================================
 
 RESEARCH_INSTRUCTIONS = """
 You are the KICKTALE Universal Story Research Agent.
@@ -548,8 +630,8 @@ RESEARCH RULES:
 11. Do not present fictional or supernatural claims as proven facts.
 12. Distinguish historical records, scientific evidence,
     witness reports, folklore, legends and speculation.
-13. For AI and technology, avoid unsupported claims about
-    AI capabilities or future predictions.
+13. For AI and technology, avoid unsupported claims about AI
+    capabilities or future predictions.
 14. For science and space, distinguish scientific findings
     from hypotheses and speculation.
 15. Articles marked Date unavailable must not be described
@@ -591,9 +673,9 @@ Keep the report concise, useful and transparent.
 """
 
 
-# --------------------------------------------------
-# MAIN RESEARCH ENDPOINT
-# --------------------------------------------------
+# ==================================================
+# 10. MAIN RESEARCH ENDPOINT
+# ==================================================
 
 @router.post("/research-trends")
 def research_trends(request: ResearchRequest):
@@ -607,30 +689,40 @@ def research_trends(request: ResearchRequest):
             detail="Groq API key is missing."
         )
 
-    # Load category configuration.
+    # Load categories.
     try:
 
         categories = load_categories()
 
     except Exception as error:
 
-        print(f"Configuration error: {error}")
+        print(
+            f"Configuration error: {error}"
+        )
 
         raise HTTPException(
             status_code=500,
-            detail="KICKTALE category configuration could not be loaded."
+            detail=(
+                "KICKTALE category configuration "
+                "could not be loaded."
+            )
         )
 
     category = request.category.strip().upper()
 
-    # Validate selected category.
-    if category not in categories or category not in CATEGORY_QUERIES:
+    # Validate category.
+    if (
+        category not in categories
+        or category not in CATEGORY_QUERIES
+    ):
 
         raise HTTPException(
             status_code=400,
             detail={
                 "message": "Unsupported content category.",
-                "available_categories": list(categories.keys())
+                "available_categories": list(
+                    categories.keys()
+                )
             }
         )
 
@@ -643,7 +735,7 @@ def research_trends(request: ResearchRequest):
 
     try:
 
-        # Step 1: Collect articles.
+        # STEP 1: Collect stories.
         articles = collect_stories(
             category=category,
             niche=niche,
@@ -655,13 +747,10 @@ def research_trends(request: ResearchRequest):
 
             raise HTTPException(
                 status_code=404,
-                detail=(
-                    f"No articles found for {category_name}. "
-                    "Try another niche or category."
-                )
+                detail="No research articles found."
             )
 
-        # Step 2: Extract article text.
+        # STEP 2: Extract article text.
         extracted_articles = extract_articles(
             articles
         )
@@ -673,7 +762,7 @@ def research_trends(request: ResearchRequest):
                 detail="No usable articles could be extracted."
             )
 
-        # Step 3: Prepare research material.
+        # STEP 3: Prepare research material.
         research_material = []
 
         for index, article in enumerate(
@@ -695,12 +784,15 @@ def research_trends(request: ResearchRequest):
 
                 "summary": article["full_text"][:1800],
 
-                "extraction_status": article["extraction_status"],
+                "extraction_status": (
+                    article["extraction_status"]
+                ),
 
                 "url": article["url"]
+
             })
 
-        # Step 4: Ask Groq to analyse the stories.
+        # STEP 4: Send research material to Groq.
         client = Groq(
             api_key=api_key
         )
@@ -719,14 +811,22 @@ def research_trends(request: ResearchRequest):
                 {
                     "role": "user",
                     "content": (
+
                         f"Category: {category}\n"
+
                         f"Category name: {category_name}\n"
+
                         f"Specific niche: {niche or 'General'}\n"
+
                         f"Date range: Last {request.days_back} days\n"
+
                         f"Current UTC date: "
                         f"{datetime.now(timezone.utc).isoformat()}\n\n"
+
                         f"Research articles:\n"
+
                         f"{json.dumps(research_material, ensure_ascii=False)}"
+
                     )
                 }
 
@@ -735,6 +835,7 @@ def research_trends(request: ResearchRequest):
             temperature=0.2,
 
             max_tokens=2200
+
         )
 
         recommendations = (
@@ -742,7 +843,7 @@ def research_trends(request: ResearchRequest):
             or "No recommendations were generated."
         )
 
-        # Step 5: Calculate extraction statistics.
+        # STEP 5: Calculate statistics.
         full_text_count = sum(
 
             1 for article in extracted_articles
@@ -764,7 +865,7 @@ def research_trends(request: ResearchRequest):
             len(extracted_articles) - dated_count
         )
 
-        # Step 6: Return final result.
+        # STEP 6: Return results.
         return {
 
             "brand": "KICKTALE",
@@ -796,6 +897,7 @@ def research_trends(request: ResearchRequest):
             "recommendations": recommendations,
 
             "source_material": extracted_articles
+
         }
 
     except RateLimitError as error:
