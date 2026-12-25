@@ -27,22 +27,21 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 REQUEST_TIMEOUT = 15
 MAX_ARTICLE_LENGTH = 2200
-MAX_WORKERS = 8
-GOOGLE_NEWS_BASE = "https://news.google.com/rss/search"
+MAX_WORKERS = 6
 
 HEADERS = {
     "User-Agent": (
-        "Mozilla/5.0 (compatible; KICKTALEResearchBot/9.0; "
-        "+https://github.com/kicktalemedia)"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 Chrome/120 Safari/537.36"
     )
 }
 
-# All seven categories are researched automatically.
+# KICKTALE's seven universal storytelling categories.
 CATEGORIES = {
     "AI_AND_TECHNOLOGY": {
         "name": "AI and Technology",
         "queries": [
-            '"artificial intelligence" OR AI breakthrough',
+            "artificial intelligence breakthrough",
             "new technology invention robotics"
         ]
     },
@@ -50,28 +49,28 @@ CATEGORIES = {
         "name": "History",
         "queries": [
             "historical discovery ancient civilization",
-            "archaeology historical mystery discovery"
+            "archaeology historical mystery"
         ]
     },
     "GHOST_AND_PARANORMAL": {
         "name": "Ghost and Paranormal",
         "queries": [
             "haunted place paranormal investigation",
-            "ghost encounter paranormal mystery"
+            "reported ghost encounter paranormal"
         ]
     },
     "SCIENCE_AND_SPACE": {
         "name": "Science and Space",
         "queries": [
             "space discovery NASA astronomy",
-            "scientific discovery experiment breakthrough"
+            "scientific discovery breakthrough"
         ]
     },
     "NATURE_AND_ANIMALS": {
         "name": "Nature and Animals",
         "queries": [
             "rare animal wildlife discovery",
-            "unusual animal behavior nature discovery"
+            "unusual animal behavior nature"
         ]
     },
     "MYSTERIES": {
@@ -85,25 +84,23 @@ CATEGORIES = {
         "name": "Unbelievable Real Stories",
         "queries": [
             "extraordinary true story survival",
-            "remarkable human story unusual real event"
+            "remarkable human story unusual event"
         ]
     }
 }
 
 
 class ResearchRequest(BaseModel):
-    # Kept for compatibility with earlier API requests.
-    # The agent always researches all seven categories.
+    # These fields are retained for compatibility.
+    # The agent researches all seven categories regardless.
     category: str | None = None
     niche: str | None = None
 
-    # Maximum articles collected per category.
     limit: int = Field(default=6, ge=3, le=12)
-
     days_back: int = Field(default=7, ge=1, le=30)
 
-    # Empty means worldwide Google Trends.
-    # Examples: US, GB, NP, IN
+    # Examples: US, GB, NP, IN.
+    # Empty means worldwide.
     trend_geo: str = Field(default="", max_length=2)
 
 
@@ -138,28 +135,6 @@ def parse_date(entry):
         return None
 
 
-def resolve_url(url):
-    """Try to follow Google News redirects to the publisher URL."""
-    try:
-        response = requests.get(
-            url,
-            headers=HEADERS,
-            timeout=8,
-            allow_redirects=True,
-            stream=True
-        )
-        final_url = response.url
-        response.close()
-
-        if final_url and "news.google.com" not in final_url:
-            return final_url
-
-    except Exception:
-        pass
-
-    return url
-
-
 def is_duplicate(article, existing):
     title = article["title"].lower()
 
@@ -178,8 +153,31 @@ def is_duplicate(article, existing):
     return False
 
 
+def resolve_url(url):
+    try:
+        response = requests.get(
+            url,
+            headers=HEADERS,
+            timeout=8,
+            allow_redirects=True,
+            stream=True
+        )
+
+        final_url = response.url
+        response.close()
+
+        if final_url and "news.google.com" not in final_url:
+            return final_url
+
+    except Exception:
+        pass
+
+    return url
+
+
 def collect_category_articles(category_key, limit, days_back):
     category = CATEGORIES[category_key]
+
     articles = []
 
     now = datetime.now(timezone.utc)
@@ -187,18 +185,17 @@ def collect_category_articles(category_key, limit, days_back):
 
     for query in category["queries"]:
         search_query = (
-            f"({query}) after:"
-            f"{cutoff.strftime('%Y-%m-%d')}"
+            f"{query} after:{cutoff.strftime('%Y-%m-%d')}"
         )
 
-        url = (
-            f"{GOOGLE_NEWS_BASE}"
+        feed_url = (
+            "https://news.google.com/rss/search"
             f"?q={quote(search_query)}"
-            f"&hl=en-US&gl=US&ceid=US:en"
+            "&hl=en-US&gl=US&ceid=US:en"
         )
 
         try:
-            feed = feedparser.parse(url)
+            feed = feedparser.parse(feed_url)
 
             for entry in feed.entries:
                 title = clean_text(entry.get("title", ""))
@@ -209,10 +206,14 @@ def collect_category_articles(category_key, limit, days_back):
 
                 published = parse_date(entry)
 
+                # Do not invent dates for undated articles.
                 if not published:
                     continue
 
-                if published < cutoff or published > now + timedelta(days=1):
+                if published < cutoff:
+                    continue
+
+                if published > now + timedelta(days=1):
                     continue
 
                 publisher_url = resolve_url(article_url)
@@ -222,13 +223,12 @@ def collect_category_articles(category_key, limit, days_back):
                     "category_name": category["name"],
                     "title": title,
                     "url": publisher_url,
-                    "google_news_url": article_url,
                     "published": published.isoformat(),
                     "summary": clean_text(
                         entry.get("summary", "")
                     )[:900],
                     "source": get_domain(publisher_url),
-                    "_published_datetime": published
+                    "_date": published
                 }
 
                 if not is_duplicate(article, articles):
@@ -240,14 +240,14 @@ def collect_category_articles(category_key, limit, days_back):
             )
 
     articles.sort(
-        key=lambda item: item["_published_datetime"],
+        key=lambda item: item["_date"],
         reverse=True
     )
 
     selected = articles[:limit]
 
     for article in selected:
-        article.pop("_published_datetime", None)
+        article.pop("_date", None)
 
     return selected
 
@@ -257,26 +257,24 @@ def collect_all_categories(limit, days_back):
 
     for category_key in CATEGORIES:
         try:
-            category_articles = collect_category_articles(
+            results = collect_category_articles(
                 category_key,
                 limit,
                 days_back
             )
 
-            all_articles.extend(category_articles)
+            all_articles.extend(results)
 
             print(
-                f"{category_key}: "
-                f"{len(category_articles)} articles collected"
+                f"{category_key}: {len(results)} articles found"
             )
 
         except Exception as error:
             print(
-                f"Category collection failed "
-                f"for {category_key}: {error}"
+                f"Category collection error "
+                f"{category_key}: {error}"
             )
 
-    # Remove duplicates across different category searches.
     unique_articles = []
 
     for article in all_articles:
@@ -330,6 +328,7 @@ def extract_article(article):
 
             if element:
                 paragraphs = element.find_all("p")
+
                 candidate = " ".join(
                     clean_text(p.get_text(" "))
                     for p in paragraphs
@@ -340,6 +339,7 @@ def extract_article(article):
 
         if len(content) < 150:
             paragraphs = soup.find_all("p")
+
             content = " ".join(
                 clean_text(p.get_text(" "))
                 for p in paragraphs
@@ -349,22 +349,19 @@ def extract_article(article):
 
         if len(content) >= 150:
             article["full_text"] = content[:MAX_ARTICLE_LENGTH]
-            article["extraction_status"] = "article text extracted"
+            article["extraction_status"] = "full_text_extracted"
         else:
             article["full_text"] = article["summary"]
-            article["extraction_status"] = (
-                "summary only - limited evidence"
-            )
+            article["extraction_status"] = "summary_only"
 
     except Exception as error:
         print(
-            f"Extraction failed for {article['url']}: {error}"
+            f"Article extraction failed: {article['url']} "
+            f"| {error}"
         )
 
         article["full_text"] = article["summary"]
-        article["extraction_status"] = (
-            "summary only - limited evidence"
-        )
+        article["extraction_status"] = "summary_only"
 
     return article
 
@@ -393,13 +390,19 @@ def extract_articles(articles):
 
 
 def parse_json_response(content):
-    """Parse JSON even if the model adds Markdown fences."""
     content = (content or "").strip()
-    content = re.sub(r"^```(?:json)?", "", content)
+
+    content = re.sub(
+        r"^```(?:json)?",
+        "",
+        content
+    )
+
     content = re.sub(r"```$", "", content).strip()
 
     try:
         return json.loads(content)
+
     except json.JSONDecodeError:
         start = content.find("{")
         end = content.rfind("}")
@@ -407,7 +410,9 @@ def parse_json_response(content):
         if start >= 0 and end > start:
             return json.loads(content[start:end + 1])
 
-        raise ValueError("The AI response did not contain valid JSON.")
+        raise ValueError(
+            "AI did not return valid JSON."
+        )
 
 
 def build_article_material(articles):
@@ -433,17 +438,15 @@ def build_article_material(articles):
 
 
 def discover_story_candidates(client, articles, days_back):
-    """Ask the model to identify one strong candidate per category."""
-
     material = build_article_material(articles)
 
     instructions = """
-You are KICKTALE's Universal Story Discovery Analyst.
+You are KICKTALE's Universal Story Research Analyst.
 
-Your task is to identify the strongest DISTINCT story opportunity
-inside each of the seven supplied categories.
+Identify the strongest DISTINCT story opportunity in each
+of the seven supplied categories.
 
-The seven categories are:
+Categories:
 AI_AND_TECHNOLOGY
 HISTORY
 GHOST_AND_PARANORMAL
@@ -453,19 +456,20 @@ MYSTERIES
 UNBELIEVABLE_REAL_STORIES
 
 RULES:
+
 1. Use only the supplied article material.
-2. Never invent events, facts, dates, statistics or quotes.
+2. Never invent events, facts, statistics or quotes.
 3. Do not treat repeated articles as independent confirmation.
-4. Do not confuse an old event receiving new coverage with a new event.
-5. Do not present rumours as established facts.
-6. A paranormal report must be described as a report or claim,
-   not proof of ghosts or supernatural activity.
-7. Prefer a specific story over a broad subject.
-8. A category may have no suitable candidate if evidence is weak.
-9. Every source article number must exist in the supplied material.
+4. Distinguish a new event from an old event receiving new coverage.
+5. Never present rumours as established facts.
+6. Paranormal reports must be described as claims or reports,
+   not proof of supernatural activity.
+7. Prefer specific stories over broad subjects.
+8. A category may have no suitable candidate.
+9. Source article numbers must exist in the supplied material.
 10. Editorial potential is an estimate, not a prediction of virality.
 
-Return JSON only, using this structure:
+Return JSON only:
 
 {
   "candidates": [
@@ -473,17 +477,17 @@ Return JSON only, using this structure:
       "category": "HISTORY",
       "topic": "Specific story topic",
       "suggested_title": "Interesting video title",
-      "story_summary": "What happened, based only on sources",
-      "why_people_may_care": "Audience curiosity or relevance",
-      "hook": "Opening hook for a short video",
-      "unique_angle": "The strongest storytelling angle",
-      "trend_keyword": "Two to five words suitable for Google Trends",
+      "story_summary": "What happened",
+      "why_people_may_care": "Audience curiosity",
+      "hook": "Opening hook",
+      "unique_angle": "Best storytelling angle",
+      "trend_keyword": "Short Google Trends search phrase",
       "source_article_numbers": [1, 2],
-      "supported_claims": ["Claim supported by supplied sources"],
-      "claims_to_verify": ["Important claim requiring more checking"],
+      "supported_claims": ["Supported claim"],
+      "claims_to_verify": ["Claim requiring further checking"],
       "evidence_quality": "Strong, Moderate, or Weak",
       "editorial_potential_score": 75,
-      "editorial_reason": "Why this could make a good video"
+      "editorial_reason": "Reason for the score"
     }
   ]
 }
@@ -502,8 +506,9 @@ Do not invent a candidate for a category without suitable articles.
             {
                 "role": "user",
                 "content": (
-                    f"Research window: last {days_back} days.\n"
-                    f"Articles:\n{json.dumps(material, ensure_ascii=False)}"
+                    f"Research period: {days_back} days.\n"
+                    f"Articles:\n"
+                    f"{json.dumps(material, ensure_ascii=False)}"
                 )
             }
         ],
@@ -518,11 +523,15 @@ Do not invent a candidate for a category without suitable articles.
     candidates = parsed.get("candidates", [])
 
     valid_candidates = []
+    existing_categories = set()
 
     for candidate in candidates:
         category = candidate.get("category")
 
         if category not in CATEGORIES:
+            continue
+
+        if category in existing_categories:
             continue
 
         numbers = candidate.get(
@@ -533,9 +542,12 @@ Do not invent a candidate for a category without suitable articles.
         valid_numbers = []
 
         for number in numbers:
-            if isinstance(number, int) and 1 <= number <= len(articles):
-                if articles[number - 1]["category"] == category:
-                    valid_numbers.append(number)
+            if (
+                isinstance(number, int)
+                and 1 <= number <= len(articles)
+                and articles[number - 1]["category"] == category
+            ):
+                valid_numbers.append(number)
 
         if not valid_numbers:
             continue
@@ -543,98 +555,32 @@ Do not invent a candidate for a category without suitable articles.
         candidate["source_article_numbers"] = valid_numbers
 
         try:
-            candidate["editorial_potential_score"] = max(
-                0,
-                min(
-                    100,
-                    float(candidate.get(
-                        "editorial_potential_score",
-                        50
-                    ))
-                )
+            score = float(
+                candidate.get("editorial_potential_score", 50)
             )
         except (TypeError, ValueError):
-            candidate["editorial_potential_score"] = 50
+            score = 50
+
+        candidate["editorial_potential_score"] = max(
+            0,
+            min(100, score)
+        )
 
         valid_candidates.append(candidate)
-
-    # If the model omits a category, create a clearly labelled
-    # fallback candidate from its newest available article.
-    existing_categories = {
-        item["category"] for item in valid_candidates
-    }
-
-    for category_key in CATEGORIES:
-        if category_key in existing_categories:
-            continue
-
-        category_articles = [
-            (i, article)
-            for i, article in enumerate(articles, start=1)
-            if article["category"] == category_key
-        ]
-
-        if not category_articles:
-            continue
-
-        article_number, article = category_articles[0]
-
-        valid_candidates.append({
-            "category": category_key,
-            "topic": article["title"],
-            "suggested_title": article["title"],
-            "story_summary": article["summary"],
-            "why_people_may_care": (
-                "Requires further editorial assessment."
-            ),
-            "hook": "What is the story behind this report?",
-            "unique_angle": (
-                "Investigate the original report and its context."
-            ),
-            "trend_keyword": article["title"][:80],
-            "source_article_numbers": [article_number],
-            "supported_claims": [],
-            "claims_to_verify": [
-                "Review the original source before scripting."
-            ],
-            "evidence_quality": "Weak",
-            "editorial_potential_score": 35,
-            "editorial_reason": (
-                "Fallback candidate. AI analysis was unavailable "
-                "for this category."
-            ),
-            "fallback_candidate": True
-        })
+        existing_categories.add(category)
 
     return valid_candidates
 
 
 def get_google_trends_data(candidates, geo=""):
-    """
-    Optional Google Trends signal.
-
-    Uses 'news' as a common comparison anchor so that candidates
-    queried in separate batches have a shared reference.
-
-    Google Trends is relative search interest, not video views.
-    """
-
     results = {}
-
-    if not candidates:
-        return {
-            "available": False,
-            "status": "No candidates to compare",
-            "results": results
-        }
 
     try:
         from pytrends.request import TrendReq
-
     except ImportError:
         return {
             "available": False,
-            "status": "pytrends package is not installed",
+            "status": "pytrends is not installed",
             "results": results
         }
 
@@ -647,124 +593,123 @@ def get_google_trends_data(candidates, geo=""):
             backoff_factor=0.2
         )
 
-        # Four candidates plus one shared anchor per batch.
-        for start in range(0, len(candidates), 4):
-            batch = candidates[start:start + 4]
+        # Query each candidate separately against a shared anchor.
+        # This avoids comparing unrelated Google Trends batches.
+        for candidate in candidates:
+            keyword = clean_text(
+                candidate.get("trend_keyword", "")
+            )[:80]
 
-            keywords = []
-
-            for candidate in batch:
+            if not keyword:
                 keyword = clean_text(
-                    candidate.get("trend_keyword", "")
+                    candidate.get("topic", "")
                 )[:80]
 
-                if not keyword:
-                    keyword = candidate.get("topic", "")[:80]
-
-                keywords.append(keyword)
-
-            keywords = list(dict.fromkeys(keywords))
-
-            if not keywords:
+            if not keyword:
                 continue
 
-            query_terms = keywords + ["news"]
-
-            pytrends.build_payload(
-                kw_list=query_terms,
-                timeframe="now 7-d",
-                geo=geo
-            )
-
-            frame = pytrends.interest_over_time()
-
-            if frame is None or frame.empty:
+            if keyword.lower() == "news":
                 continue
 
-            if "isPartial" in frame.columns:
-                frame = frame.drop(columns=["isPartial"])
+            try:
+                pytrends.build_payload(
+                    kw_list=[keyword, "news"],
+                    timeframe="now 7-d",
+                    geo=geo
+                )
 
-            if "news" not in frame.columns:
-                continue
+                frame = pytrends.interest_over_time()
 
-            if len(frame.index) < 2:
-                continue
+                if frame is None or frame.empty:
+                    continue
 
-            split_point = max(1, len(frame.index) // 2)
+                if "isPartial" in frame.columns:
+                    frame = frame.drop(
+                        columns=["isPartial"]
+                    )
 
-            earlier = frame.iloc[:split_point]
-            recent = frame.iloc[split_point:]
-
-            if recent.empty:
-                recent = frame.tail(1)
-
-            anchor_recent = float(
-                recent["news"].mean()
-            )
-
-            anchor_earlier = float(
-                earlier["news"].mean()
-            ) if not earlier.empty else 0.0
-
-            for candidate, keyword in zip(batch, keywords):
                 if keyword not in frame.columns:
                     continue
 
-                candidate_recent = float(
+                if "news" not in frame.columns:
+                    continue
+
+                if len(frame.index) < 2:
+                    continue
+
+                midpoint = max(1, len(frame.index) // 2)
+
+                earlier = frame.iloc[:midpoint]
+                recent = frame.iloc[midpoint:]
+
+                if recent.empty:
+                    recent = frame.tail(1)
+
+                keyword_recent = float(
                     recent[keyword].mean()
                 )
 
-                candidate_earlier = float(
-                    earlier[keyword].mean()
-                ) if not earlier.empty else 0.0
+                anchor_recent = float(
+                    recent["news"].mean()
+                )
+
+                keyword_earlier = (
+                    float(earlier[keyword].mean())
+                    if not earlier.empty else 0.0
+                )
+
+                anchor_earlier = (
+                    float(earlier["news"].mean())
+                    if not earlier.empty else 0.0
+                )
 
                 if anchor_recent <= 0:
                     continue
 
                 relative_interest = min(
-                    100.0,
+                    100,
                     max(
-                        0.0,
-                        (candidate_recent / anchor_recent) * 100
+                        0,
+                        (keyword_recent / anchor_recent) * 100
                     )
                 )
 
-                earlier_ratio = (
-                    candidate_earlier / anchor_earlier
-                    if anchor_earlier > 0
-                    else 0.0
-                )
+                momentum = None
 
-                recent_ratio = (
-                    candidate_recent / anchor_recent
-                    if anchor_recent > 0
-                    else 0.0
-                )
+                if anchor_earlier > 0:
+                    earlier_ratio = (
+                        keyword_earlier / anchor_earlier
+                    )
 
-                if earlier_ratio > 0:
-                    momentum = (
-                        (recent_ratio - earlier_ratio)
-                        / earlier_ratio
-                    ) * 100
-                else:
-                    momentum = None
+                    recent_ratio = (
+                        keyword_recent / anchor_recent
+                    )
+
+                    if earlier_ratio > 0:
+                        momentum = (
+                            (recent_ratio - earlier_ratio)
+                            / earlier_ratio
+                        ) * 100
 
                 results[candidate["category"]] = {
                     "available": True,
                     "keyword": keyword,
                     "relative_interest_index": round(
-                        relative_interest,
-                        2
+                        relative_interest, 2
                     ),
                     "momentum_percent": (
                         round(momentum, 2)
-                        if momentum is not None
-                        else None
+                        if momentum is not None else None
                     ),
                     "comparison_anchor": "news",
                     "geo": geo or "Worldwide",
                     "timeframe": "now 7-d"
                 }
+
+            except Exception as error:
+                print(
+                    f"Trend lookup failed for {keyword}: {error}"
+                )
 
         return {
             "available": bool(results),
@@ -781,22 +726,23 @@ def get_google_trends_data(candidates, geo=""):
 
         return {
             "available": False,
-            "status": (
-                "Google Trends temporarily unavailable: "
-                f"{str(error)[:250]}"
-            ),
+            "status": str(error)[:250],
             "results": results
         }
 
 
-def calculate_candidate_metrics(candidate, articles, trends, days_back):
-    numbers = candidate.get("source_article_numbers", [])
+def calculate_candidate_metrics(
+    candidate,
+    articles,
+    trends,
+    days_back
+):
+    numbers = candidate["source_article_numbers"]
 
     related_articles = [
         articles[number - 1]
         for number in numbers
-        if isinstance(number, int)
-        and 1 <= number <= len(articles)
+        if 1 <= number <= len(articles)
     ]
 
     domains = {
@@ -809,8 +755,15 @@ def calculate_candidate_metrics(candidate, articles, trends, days_back):
     coverage_count = len(related_articles)
     source_count = len(domains)
 
-    coverage_score = min(100, coverage_count * 20)
-    diversity_score = min(100, source_count * 25)
+    coverage_score = min(
+        100,
+        coverage_count * 20
+    )
+
+    diversity_score = min(
+        100,
+        source_count * 25
+    )
 
     now = datetime.now(timezone.utc)
     ages = []
@@ -821,25 +774,30 @@ def calculate_candidate_metrics(candidate, articles, trends, days_back):
                 article["published"].replace("Z", "+00:00")
             )
 
-            ages.append(
-                max(0.0, (now - published).total_seconds() / 3600)
+            age_hours = max(
+                0,
+                (now - published).total_seconds() / 3600
             )
+
+            ages.append(age_hours)
+
         except Exception:
             pass
 
     if ages:
-        average_age_hours = sum(ages) / len(ages)
+        average_age = sum(ages) / len(ages)
+
         freshness_score = max(
             0,
             min(
                 100,
                 100 - (
-                    average_age_hours / (days_back * 24)
+                    average_age / (days_back * 24)
                 ) * 100
             )
         )
     else:
-        average_age_hours = None
+        average_age = None
         freshness_score = 0
 
     editorial_score = float(
@@ -852,20 +810,19 @@ def calculate_candidate_metrics(candidate, articles, trends, days_back):
 
     if trend and trend.get("available"):
         interest_score = float(
-            trend.get("relative_interest_index", 0)
+            trend["relative_interest_index"]
         )
 
-        momentum_percent = trend.get("momentum_percent")
+        momentum = trend.get("momentum_percent")
 
-        if momentum_percent is None:
+        if momentum is None:
             momentum_score = 50
         else:
             momentum_score = max(
                 0,
-                min(100, 50 + float(momentum_percent) * 0.5)
+                min(100, 50 + float(momentum) * 0.5)
             )
 
-        # Trend data is available: use all six signals.
         score = (
             interest_score * 0.30
             + momentum_score * 0.20
@@ -878,8 +835,7 @@ def calculate_candidate_metrics(candidate, articles, trends, days_back):
         scoring_method = "trend_data_available"
 
     else:
-        # No trend data: do not invent a trend score.
-        # Redistribute weights across the available signals.
+        # No trend data: do not fabricate a trend score.
         score = (
             coverage_score * 0.25
             + diversity_score * 0.15
@@ -894,9 +850,8 @@ def calculate_candidate_metrics(candidate, articles, trends, days_back):
         "distinct_source_domains": source_count,
         "source_domains": sorted(domains),
         "average_article_age_hours": (
-            round(average_age_hours, 1)
-            if average_age_hours is not None
-            else None
+            round(average_age, 1)
+            if average_age is not None else None
         ),
         "news_coverage_score": round(coverage_score, 2),
         "source_diversity_score": round(diversity_score, 2),
@@ -904,12 +859,11 @@ def calculate_candidate_metrics(candidate, articles, trends, days_back):
         "editorial_potential_score": round(editorial_score, 2),
         "google_trends": trend or {
             "available": False,
-            "status": "No trend result for this candidate"
+            "status": "No trend data for this candidate"
         },
         "scoring_method": scoring_method,
         "research_opportunity_score": round(
-            max(0, min(100, score)),
-            2
+            max(0, min(100, score)), 2
         )
     }
 
@@ -921,7 +875,7 @@ def calculate_candidate_metrics(candidate, articles, trends, days_back):
     return candidate
 
 
-def build_final_recommendation(candidates, articles, trends, days_back):
+def rank_candidates(candidates, articles, trends, days_back):
     ranked = []
 
     for candidate in candidates:
@@ -944,31 +898,7 @@ def build_final_recommendation(candidates, articles, trends, days_back):
     for index, candidate in enumerate(ranked, start=1):
         candidate["rank"] = index
 
-    if not ranked:
-        return None, []
-
-    winner = ranked[0]
-
-    # Confidence describes the amount of supporting research,
-    # not the probability that a video will become viral.
-    source_count = winner["metrics"]["distinct_source_domains"]
-    coverage_count = winner["metrics"]["news_coverage_count"]
-    evidence = winner.get("evidence_quality", "Weak")
-
-    if (
-        source_count >= 3
-        and coverage_count >= 3
-        and evidence == "Strong"
-    ):
-        confidence = "High"
-    elif source_count >= 2 and evidence != "Weak":
-        confidence = "Moderate"
-    else:
-        confidence = "Low"
-
-    winner["recommendation_confidence"] = confidence
-
-    return winner, ranked
+    return ranked
 
 
 @router.post("/research-trends")
@@ -978,13 +908,13 @@ def research_trends(request: ResearchRequest):
     if not api_key:
         raise HTTPException(
             status_code=500,
-            detail="Groq API key is missing."
+            detail="GROQ_API_KEY is missing."
         )
 
     try:
-        print("KICKTALE Research Agent v9.0 starting.")
+        print("KICKTALE Research Agent v9.0 started.")
 
-        # 1. Research every category.
+        # STEP 1: Search all seven categories.
         articles = collect_all_categories(
             request.limit,
             request.days_back
@@ -994,7 +924,7 @@ def research_trends(request: ResearchRequest):
             raise HTTPException(
                 status_code=404,
                 detail=(
-                    "No recent dated articles were found "
+                    "No recent dated articles found "
                     "across the seven categories."
                 )
             )
@@ -1003,17 +933,15 @@ def research_trends(request: ResearchRequest):
             f"Total unique articles collected: {len(articles)}"
         )
 
-        # 2. Extract article content.
+        # STEP 2: Extract available article content.
         extracted_articles = extract_articles(articles)
 
         full_text_count = sum(
-            1
-            for article in extracted_articles
-            if article["extraction_status"]
-            == "article text extracted"
+            1 for article in extracted_articles
+            if article["extraction_status"] == "full_text_extracted"
         )
 
-        # 3. Ask AI to identify story opportunities.
+        # STEP 3: Identify story opportunities.
         client = Groq(api_key=api_key)
 
         candidates = discover_story_candidates(
@@ -1026,46 +954,80 @@ def research_trends(request: ResearchRequest):
             raise HTTPException(
                 status_code=422,
                 detail=(
-                    "Articles were collected, but no usable "
-                    "story candidates could be identified."
+                    "Articles were found, but no suitable "
+                    "story candidates were identified."
                 )
             )
 
-        # 4. Collect optional Google Trends evidence.
+        # STEP 4: Collect Google Trends signals.
         trends = get_google_trends_data(
             candidates,
             request.trend_geo.upper()
         )
 
-        # 5. Calculate scores and select one winner.
-        winner, ranked_candidates = build_final_recommendation(
+        # STEP 5: Rank candidates.
+        ranked_candidates = rank_candidates(
             candidates,
             extracted_articles,
             trends,
             request.days_back
         )
 
-        if not winner:
+        if not ranked_candidates:
             raise HTTPException(
                 status_code=422,
-                detail="No final story recommendation could be selected."
+                detail="No story could be ranked."
             )
 
+        winner = ranked_candidates[0]
+
+        # STEP 6: Estimate evidence confidence.
+        source_count = winner["metrics"]["distinct_source_domains"]
+        coverage_count = winner["metrics"]["news_coverage_count"]
+        evidence = winner.get("evidence_quality", "Weak")
+
+        if (
+            source_count >= 3
+            and coverage_count >= 3
+            and evidence == "Strong"
+        ):
+            confidence = "High"
+
+        elif source_count >= 2 and evidence != "Weak":
+            confidence = "Moderate"
+
+        else:
+            confidence = "Low"
+
+        winner["recommendation_confidence"] = confidence
+
         category_counts = {
-            key: sum(
+            category: sum(
                 1 for article in extracted_articles
-                if article["category"] == key
+                if article["category"] == category
             )
-            for key in CATEGORIES
+            for category in CATEGORIES
         }
+
+        print(
+            f"Selected story: {winner.get('topic')}"
+        )
+
+        print(
+            f"Selected category: {winner.get('category')}"
+        )
 
         return {
             "brand": BRAND,
-            "agent": "Universal Trend Discovery and Story Selection Agent",
+            "agent": (
+                "Universal Trend Discovery "
+                "and Story Selection Agent"
+            ),
             "version": APP_VERSION,
             "status": "completed",
 
             "research_period_days": request.days_back,
+
             "categories_researched": list(CATEGORIES.keys()),
             "category_article_counts": category_counts,
 
@@ -1081,12 +1043,14 @@ def research_trends(request: ResearchRequest):
                 "provider": "Google Trends",
                 "available": trends["available"],
                 "status": trends["status"],
-                "note": (
-                    "Google Trends represents relative search interest. "
-                    "It does not measure YouTube views, social engagement "
-                    "or guaranteed virality."
+                "geography": (
+                    request.trend_geo.upper() or "Worldwide"
                 ),
-                "geography": request.trend_geo.upper() or "Worldwide"
+                "note": (
+                    "Google Trends measures relative search interest. "
+                    "It does not measure YouTube views, social "
+                    "engagement or guaranteed virality."
+                )
             },
 
             "selected_category": winner["category"],
@@ -1097,10 +1061,10 @@ def research_trends(request: ResearchRequest):
             "selected_story": winner,
 
             "selection_explanation": (
-                "The winner was selected using the available "
-                "trend, news coverage, source diversity, freshness "
-                "and editorial potential signals. Missing trend "
-                "data was not fabricated."
+                "The winner was ranked using available search-interest, "
+                "news coverage, source diversity, freshness and "
+                "editorial potential signals. Missing trend data "
+                "was not fabricated."
             ),
 
             "ranked_candidates": ranked_candidates,
@@ -1111,14 +1075,11 @@ def research_trends(request: ResearchRequest):
         }
 
     except RateLimitError as error:
-        print(f"Groq rate limit error: {error}")
+        print(f"Groq rate limit: {error}")
 
         raise HTTPException(
             status_code=429,
-            detail=(
-                "Groq rate limit reached. "
-                "Wait before trying again."
-            )
+            detail="Groq rate limit reached. Please try again later."
         )
 
     except HTTPException:
@@ -1130,7 +1091,7 @@ def research_trends(request: ResearchRequest):
         raise HTTPException(
             status_code=500,
             detail=(
-                "Research failed. Check the Render logs "
+                "Research failed. Check Render logs "
                 "for the detailed error."
             )
         )
