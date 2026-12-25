@@ -1,0 +1,59 @@
+
+{
+  "brand": "KICKTALE",
+  "version": "1.0.0",
+  "description": "Universal interesting facts, mysteries and storytelling media system",
+  "tagline": "Every Story Has a Secret",
+  "language": "English",
+
+  "content_categories": {
+    "AI_AND_TECHNOLOGY": {
+      "name": "AI and Technology",
+      "description": "Artificial intelligence, robots, inventions and future technology",
+      "visual_style": "futuristic, cinematic, realistic"
+    },
+    "HISTORY": {
+      "name": "History",
+      "description": "Ancient civilizations, historical events and remarkable people",
+      "visual_style": "historical reconstruction, cinematic, realistic"
+    },
+    "GHOST_AND_PARANORMAL": {
+      "name": "Ghost and Paranormal",
+      "description": "Ghost stories, reported encounters, haunted places and paranormal folklore",
+      "visual_style": "dark, atmospheric, suspenseful, cinematic"
+    },
+    "SCIENCE_AND_SPACE": {
+      "name": "Science and Space",
+      "description": "Space, planets, scientific discoveries and fascinating experiments",
+      "visual_style": "scientific, futuristic, cinematic"
+    },
+    "NATURE_AND_ANIMALS": {
+      "name": "Nature and Animals",
+      "description": "Unusual animals, wildlife and natural phenomena",
+      "visual_style": "realistic, documentary, cinematic"
+    },
+    "MYSTERIES": {
+      "name": "Mysteries",
+      "description": "Unexplained events, mysterious places and historical puzzles",
+      "visual_style": "mysterious, atmospheric, cinematic"
+    },
+    "UNBELIEVABLE_REAL_STORIES": {
+      "name": "Unbelievable Real Stories",
+      "description": "Extraordinary people, survival stories and unusual documented events",
+      "visual_style": "emotional, documentary, cinematic"
+    }
+  },
+
+  "video_formats": {
+    "SHORTS": {
+      "platform": "YouTube",
+      "target_duration_seconds": 55
+    },
+    "LONG_FORM": {
+      "platform": "YouTube",
+      "target_duration_minutes": 10
+    }
+  },
+
+  "human_approval_required": true
+}
