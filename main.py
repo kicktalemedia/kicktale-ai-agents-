@@ -11,6 +11,7 @@ import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from groq import Groq
+from groq import RateLimitError
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
@@ -19,7 +20,7 @@ load_dotenv()
 app = FastAPI(
     title="KICKTALE AI Football Researcher",
     description="Football research, article extraction and evidence assessment",
-    version="3.0.0"
+    version="3.1.0"
 )
 
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
@@ -31,13 +32,13 @@ RSS_FEEDS = [
 ]
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; KICKTALEResearcher/3.0)"
+    "User-Agent": "Mozilla/5.0 (compatible; KICKTALEResearcher/3.1)"
 }
 
 
 class ResearchRequest(BaseModel):
     niche: str = "European football"
-    limit: int = Field(default=30, ge=5, le=50)
+    limit: int = Field(default=10, ge=5, le=15)
     days_back: int = Field(default=7, ge=1, le=30)
 
 
@@ -57,6 +58,7 @@ def collect_football_news(limit, days_back):
 
             for entry in feed.entries:
                 url = entry.get("link")
+
                 if not url:
                     continue
 
@@ -75,14 +77,17 @@ def collect_football_news(limit, days_back):
 
                 now = datetime.now(timezone.utc)
 
-                if published_date < cutoff or published_date > now + timedelta(days=1):
+                if published_date < cutoff:
+                    continue
+
+                if published_date > now + timedelta(days=1):
                     continue
 
                 articles[url] = {
                     "title": clean_text(entry.get("title", "")),
                     "url": url,
                     "published": published_date.isoformat(),
-                    "summary": clean_text(entry.get("summary", "")),
+                    "summary": clean_text(entry.get("summary", ""))[:700],
                     "source": feed.feed.get("title", feed_url),
                     "_date": published_date
                 }
@@ -105,14 +110,13 @@ def collect_football_news(limit, days_back):
 
 
 def extract_article(article):
-    """Attempt to extract readable text from an original article."""
-
     try:
         response = requests.get(
             article["url"],
             headers=HEADERS,
-            timeout=12
+            timeout=10
         )
+
         response.raise_for_status()
 
         soup = BeautifulSoup(response.text, "html.parser")
@@ -133,7 +137,7 @@ def extract_article(article):
         content = re.sub(r"\s+", " ", content).strip()
 
         if len(content) >= 200:
-            article["full_text"] = content[:6000]
+            article["full_text"] = content[:1500]
             article["extraction_status"] = "article text extracted"
         else:
             article["full_text"] = article["summary"]
@@ -141,6 +145,7 @@ def extract_article(article):
 
     except Exception as error:
         print(f"Article extraction failed: {article['url']} - {error}")
+
         article["full_text"] = article["summary"]
         article["extraction_status"] = "extraction failed - summary only"
 
@@ -148,8 +153,6 @@ def extract_article(article):
 
 
 def extract_articles(articles):
-    """Extract articles concurrently to reduce waiting time."""
-
     results = []
 
     with ThreadPoolExecutor(max_workers=5) as executor:
@@ -177,7 +180,7 @@ def home():
     return {
         "brand": "KICKTALE",
         "agent": "Football Researcher with Evidence Assessment",
-        "version": "3.0.0",
+        "version": "3.1.0",
         "status": "online"
     }
 
@@ -206,6 +209,22 @@ def research_trends(request: ResearchRequest):
 
     extracted_articles = extract_articles(articles)
 
+    # Send compact information to the LLM.
+    # Avoid sending entire webpage content.
+
+    research_material = []
+
+    for index, article in enumerate(extracted_articles, start=1):
+        research_material.append({
+            "article_number": index,
+            "title": article["title"],
+            "source": article["source"],
+            "published": article["published"],
+            "summary": article["full_text"][:1500],
+            "extraction_status": article["extraction_status"],
+            "url": article["url"]
+        })
+
     instructions = """
 You are the KICKTALE Football Research and Evidence Assessment Agent.
 
@@ -213,38 +232,35 @@ BRAND:
 KICKTALE - Every Goal Has a Story.
 
 MISSION:
-Find the strongest football storytelling opportunities
+Discover strong football storytelling opportunities
 for 45-60 second YouTube Shorts.
 
-IMPORTANT EVIDENCE RULES:
+IMPORTANT RULES:
 
-1. Use only the supplied article information.
-2. Never invent facts, statistics, dates, quotes or events.
-3. Do not treat an article headline as sufficient proof.
-4. Give greater weight to extracted article text than to RSS summaries.
-5. Clearly identify articles where only a summary was available.
-6. Do not claim that a fact has been independently verified.
-7. Multiple articles repeating the same claim do not automatically
-   count as independent confirmation.
-8. Distinguish confirmed announcements, reported claims,
-   rumours, opinions and unverified information.
-9. If evidence is insufficient, explicitly say so.
-10. Never invent missing details to complete a story.
-11. Do not claim access to social media analytics or actual view data.
-12. Editorial scores are estimates, not predictions of virality.
-13. Preserve source URLs.
-14. Do not recommend unauthorised copyrighted broadcast footage.
+1. Use only supplied article information.
+2. Never invent facts, statistics, dates or quotes.
+3. Distinguish confirmed announcements, reported claims,
+   rumours and opinions.
+4. Do not claim independent verification.
+5. Do not treat repeated reporting as independent confirmation.
+6. Give greater weight to extracted article text than summaries.
+7. Clearly identify limited evidence.
+8. Preserve source URLs.
+9. Do not claim access to social media analytics.
+10. Editorial scores are estimates, not predictions of virality.
+11. Do not recommend unauthorized copyrighted footage.
+12. If evidence is insufficient, say so.
 
-FOR EACH RECOMMENDED TOPIC INCLUDE:
+FOR EACH TOPIC INCLUDE:
 
 - Rank
 - Suggested video title
-- Main event or story
-- Why football fans may care
+- Main story
+- Why fans may care
 - Opening hook
 - Unique storytelling angle
-- Claims supported by supplied evidence
-- Claims that remain unverified
+- Supported claims
+- Unverified claims
 - Evidence quality: Strong, Moderate or Weak
 - Source URLs
 - Editorial opportunity score out of 100
@@ -252,32 +268,27 @@ FOR EACH RECOMMENDED TOPIC INCLUDE:
 EVIDENCE QUALITY:
 
 STRONG:
-Important claims are supported by detailed source text
-and reliable reporting.
+Important claims supported by detailed source text.
 
 MODERATE:
-Some important claims are supported, but further checking
-is required.
+Some important claims supported, but more checking is needed.
 
 WEAK:
-Only headlines, short summaries or insufficient evidence
-are available.
+Only headlines or short summaries are available.
 
 FINAL REPORT:
 
-1. Number of articles collected.
-2. Number of articles with full text extracted.
-3. Number of articles available as summaries only.
-4. Up to five strongest storytelling opportunities.
-5. Rank and explain the opportunities.
-6. Select one recommended KICKTALE topic.
-7. Explain why it is suitable.
-8. Provide a fact-checking checklist before scripting.
+1. Number of articles analysed.
+2. Up to five strongest storytelling opportunities.
+3. Rank the opportunities.
+4. Select one recommended KICKTALE topic.
+5. Explain why it is suitable.
+6. Provide a fact-checking checklist before scripting.
 
 Do not force five recommendations.
-If evidence is insufficient, recommend fewer topics.
+Be critical, accurate and transparent.
 
-Be critical, accurate and transparent about limitations.
+Keep the report concise.
 """
 
     try:
@@ -297,12 +308,12 @@ Be critical, accurate and transparent about limitations.
                         f"Date range: Last {request.days_back} days\n"
                         f"Current UTC date: "
                         f"{datetime.now(timezone.utc).isoformat()}\n\n"
-                        f"Collected football articles:\n"
-                        f"{extracted_articles}"
+                        f"Football articles:\n{research_material}"
                     )
                 }
             ],
-            temperature=0.2
+            temperature=0.2,
+            max_tokens=1800
         )
 
         recommendations = response.choices[0].message.content
@@ -315,7 +326,7 @@ Be critical, accurate and transparent about limitations.
         return {
             "brand": "KICKTALE",
             "agent": "Football Researcher with Evidence Assessment",
-            "version": "3.0.0",
+            "version": "3.1.0",
             "articles_found": len(extracted_articles),
             "full_text_extracted": full_text_count,
             "summary_only": len(extracted_articles) - full_text_count,
@@ -324,8 +335,17 @@ Be critical, accurate and transparent about limitations.
             "source_material": extracted_articles
         }
 
+    except RateLimitError as error:
+        print(f"Groq rate limit error: {error}")
+
+        raise HTTPException(
+            status_code=429,
+            detail="Groq token limit reached. Please wait before trying again."
+        )
+
     except Exception as error:
         print(f"Research error: {error}")
+
         raise HTTPException(
             status_code=500,
             detail="Research failed. Check Render logs."
