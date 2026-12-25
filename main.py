@@ -11,8 +11,8 @@ from agents.stock_asset_agent import router as stock_asset_router
 
 app = FastAPI(
     title="KICKTALE AI Agents",
-    description="Multi-agent AI football research and storytelling system.",
-    version="9.0.0"
+    description="Universal AI research and storytelling automation system.",
+    version="9.1.0"
 )
 
 
@@ -29,9 +29,18 @@ app.include_router(stock_asset_router)
 def home():
     return {
         "brand": "KICKTALE",
-        "agent": "Football Multi-Agent System",
-        "version": "9.0.0",
+        "agent": "Universal Storytelling Multi-Agent System",
+        "version": "9.1.0",
         "status": "online",
+        "content_categories": [
+            "AI_AND_TECHNOLOGY",
+            "HISTORY",
+            "GHOST_AND_PARANORMAL",
+            "SCIENCE_AND_SPACE",
+            "NATURE_AND_ANIMALS",
+            "MYSTERIES",
+            "UNBELIEVABLE_REAL_STORIES"
+        ],
         "agents": {
             "research": "/research-trends",
             "verification": "/verify-story",
@@ -40,6 +49,7 @@ def home():
             "visual_planner": "/plan-visuals",
             "stock_asset_finder": "/find-stock-assets"
         },
+        "human_approval_required": True,
         "documentation": "/docs"
     }
 
@@ -49,5 +59,6 @@ def health():
     return {
         "status": "healthy",
         "brand": "KICKTALE",
+        "version": "9.1.0",
         "registered_agents": 6
     }
