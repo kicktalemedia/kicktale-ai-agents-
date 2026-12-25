@@ -5,3 +5,4 @@ uvicorn
 requests
 feedparser
 beautifulsoup4
+pytrends
