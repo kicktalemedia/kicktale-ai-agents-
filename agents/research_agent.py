@@ -2,9 +2,12 @@
 import os
 import re
 import html
+import json
 import calendar
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import quote_plus
 
 import feedparser
 import requests
@@ -18,22 +21,71 @@ load_dotenv()
 
 router = APIRouter()
 
-APP_VERSION = "4.0.0"
-
+APP_VERSION = "5.0.0"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
-RSS_FEEDS = [
-    "https://feeds.bbci.co.uk/sport/football/rss.xml",
-    "https://www.espn.com/espn/rss/soccer/news",
-    "https://www.skysports.com/rss/12040"
-]
+REQUEST_TIMEOUT = 12
+MAX_ARTICLE_LENGTH = 2500
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (compatible; KICKTALEBot/4.0)"
+    "User-Agent": "Mozilla/5.0 (compatible; KICKTALEResearchBot/5.0)"
 }
 
-REQUEST_TIMEOUT = 12
-MAX_ARTICLE_LENGTH = 1500
+CONFIG_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "config"
+    / "content_categories.json"
+)
+
+# Category-specific research queries.
+# Each request searches Google News RSS for its selected category.
+
+CATEGORY_QUERIES = {
+    "AI_AND_TECHNOLOGY": (
+        '"artificial intelligence" OR AI OR robotics OR technology'
+    ),
+    "HISTORY": (
+        'history OR archaeology OR ancient civilization OR historical discovery'
+    ),
+    "GHOST_AND_PARANORMAL": (
+        'ghost OR paranormal OR haunted OR supernatural OR folklore'
+    ),
+    "SCIENCE_AND_SPACE": (
+        'science discovery OR astronomy OR space OR physics OR NASA'
+    ),
+    "NATURE_AND_ANIMALS": (
+        'wildlife OR animals OR nature OR new species OR animal discovery'
+    ),
+    "MYSTERIES": (
+        'historical mystery OR unexplained mystery OR mysterious discovery'
+    ),
+    "UNBELIEVABLE_REAL_STORIES": (
+        'extraordinary real story OR survival story OR unusual true story'
+    )
+}
+
+
+# --------------------------------------------------
+# CATEGORY CONFIGURATION
+# --------------------------------------------------
+
+def load_categories():
+
+    try:
+        with open(CONFIG_PATH, "r", encoding="utf-8") as file:
+            config = json.load(file)
+
+        categories = config.get("content_categories", {})
+
+        if not categories:
+            raise ValueError("No content categories found.")
+
+        return categories
+
+    except Exception as error:
+        raise RuntimeError(
+            f"Could not load KICKTALE category configuration: {error}"
+        )
 
 
 # --------------------------------------------------
@@ -41,9 +93,25 @@ MAX_ARTICLE_LENGTH = 1500
 # --------------------------------------------------
 
 class ResearchRequest(BaseModel):
-    niche: str = "European football"
-    limit: int = Field(default=10, ge=5, le=15)
-    days_back: int = Field(default=7, ge=1, le=30)
+
+    category: str = "MYSTERIES"
+
+    niche: str = Field(
+        default="",
+        max_length=200
+    )
+
+    limit: int = Field(
+        default=10,
+        ge=5,
+        le=15
+    )
+
+    days_back: int = Field(
+        default=7,
+        ge=1,
+        le=30
+    )
 
 
 # --------------------------------------------------
@@ -51,74 +119,113 @@ class ResearchRequest(BaseModel):
 # --------------------------------------------------
 
 def clean_text(value):
+
     value = html.unescape(value or "")
     value = re.sub(r"<[^>]+>", " ", value)
+
     return re.sub(r"\s+", " ", value).strip()
 
 
+def build_google_news_url(query):
+
+    encoded_query = quote_plus(query)
+
+    return (
+        "https://news.google.com/rss/search"
+        f"?q={encoded_query}"
+        "&hl=en-US&gl=US&ceid=US:en"
+    )
+
+
 # --------------------------------------------------
-# FOOTBALL NEWS COLLECTION
+# UNIVERSAL STORY COLLECTION
 # --------------------------------------------------
 
-def collect_football_news(limit, days_back):
+def collect_stories(category, niche, limit, days_back):
 
     articles = {}
+
+    base_query = CATEGORY_QUERIES[category]
+
+    if niche:
+        search_query = f"({base_query}) {niche}"
+    else:
+        search_query = base_query
+
+    feed_url = build_google_news_url(search_query)
 
     cutoff = (
         datetime.now(timezone.utc)
         - timedelta(days=days_back)
     )
 
-    for feed_url in RSS_FEEDS:
+    now = datetime.now(timezone.utc)
 
-        try:
-            feed = feedparser.parse(feed_url)
+    try:
 
-            for entry in feed.entries:
+        response = requests.get(
+            feed_url,
+            headers=HEADERS,
+            timeout=REQUEST_TIMEOUT
+        )
 
-                url = entry.get("link")
+        response.raise_for_status()
 
-                if not url:
-                    continue
+        feed = feedparser.parse(response.content)
 
-                parsed_date = (
-                    entry.get("published_parsed")
-                    or entry.get("updated_parsed")
-                )
+        for entry in feed.entries:
 
-                if not parsed_date:
-                    continue
+            url = entry.get("link")
 
-                published_date = datetime.fromtimestamp(
-                    calendar.timegm(parsed_date),
-                    tz=timezone.utc
-                )
+            if not url or url in articles:
+                continue
 
-                now = datetime.now(timezone.utc)
+            parsed_date = (
+                entry.get("published_parsed")
+                or entry.get("updated_parsed")
+            )
 
-                if published_date < cutoff:
-                    continue
+            if not parsed_date:
+                continue
 
-                if published_date > now + timedelta(days=1):
-                    continue
+            published_date = datetime.fromtimestamp(
+                calendar.timegm(parsed_date),
+                tz=timezone.utc
+            )
 
-                articles[url] = {
-                    "title": clean_text(
-                        entry.get("title", "")
-                    ),
-                    "url": url,
-                    "published": published_date.isoformat(),
-                    "summary": clean_text(
-                        entry.get("summary", "")
-                    )[:700],
-                    "source": feed.feed.get(
-                        "title", feed_url
-                    ),
-                    "_date": published_date
-                }
+            if published_date < cutoff:
+                continue
 
-        except Exception as error:
-            print(f"RSS feed error: {error}")
+            if published_date > now + timedelta(days=1):
+                continue
+
+            source_info = entry.get("source", {})
+
+            source_name = (
+                source_info.get("title")
+                if hasattr(source_info, "get")
+                else None
+            )
+
+            articles[url] = {
+                "title": clean_text(entry.get("title", "")),
+                "url": url,
+                "published": published_date.isoformat(),
+                "summary": clean_text(
+                    entry.get("summary", "")
+                )[:1000],
+                "source": source_name or "Google News RSS",
+                "_date": published_date
+            }
+
+    except Exception as error:
+
+        print(f"Research feed error: {error}")
+
+        raise HTTPException(
+            status_code=502,
+            detail="Could not retrieve research feed. Please try again later."
+        )
 
     sorted_articles = sorted(
         articles.values(),
@@ -141,6 +248,7 @@ def collect_football_news(limit, days_back):
 def extract_article(article):
 
     try:
+
         response = requests.get(
             article["url"],
             headers=HEADERS,
@@ -172,11 +280,17 @@ def extract_article(article):
         ).strip()
 
         if len(content) >= 150:
+
             article["full_text"] = content[:MAX_ARTICLE_LENGTH]
-            article["extraction_status"] = "article text extracted"
+
+            article["extraction_status"] = (
+                "article text extracted"
+            )
 
         else:
+
             article["full_text"] = article["summary"]
+
             article["extraction_status"] = (
                 "summary only - limited evidence"
             )
@@ -189,6 +303,7 @@ def extract_article(article):
         )
 
         article["full_text"] = article["summary"]
+
         article["extraction_status"] = (
             "summary only - limited evidence"
         )
@@ -224,7 +339,7 @@ def extract_articles(articles):
 
 
 # --------------------------------------------------
-# FOOTBALL RESEARCH ENDPOINT
+# UNIVERSAL RESEARCH ENDPOINT
 # --------------------------------------------------
 
 @router.post("/research-trends")
@@ -233,92 +348,150 @@ def research_trends(request: ResearchRequest):
     api_key = os.getenv("GROQ_API_KEY")
 
     if not api_key:
+
         raise HTTPException(
             status_code=500,
             detail="Groq API key is missing."
         )
 
-    articles = collect_football_news(
-        request.limit,
-        request.days_back
-    )
+    try:
 
-    if not articles:
+        categories = load_categories()
+
+    except Exception as error:
+
+        print(f"Configuration error: {error}")
+
         raise HTTPException(
-            status_code=404,
-            detail="No recent dated football articles found."
+            status_code=500,
+            detail="KICKTALE category configuration could not be loaded."
         )
 
-    extracted_articles = extract_articles(articles)
+    category = request.category.strip().upper()
 
-    research_material = []
+    if category not in categories:
 
-    for index, article in enumerate(
-        extracted_articles, start=1
-    ):
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "Unsupported content category.",
+                "available_categories": list(categories.keys())
+            }
+        )
 
-        research_material.append({
-            "article_number": index,
-            "title": article["title"],
-            "source": article["source"],
-            "published": article["published"],
-            "summary": article["full_text"][:1200],
-            "extraction_status": article["extraction_status"],
-            "url": article["url"]
-        })
+    category_name = categories[category].get(
+        "name",
+        category
+    )
 
-    instructions = """
-You are the KICKTALE Football Research and Evidence
-Assessment Agent.
+    niche = request.niche.strip()
+
+    try:
+
+        articles = collect_stories(
+            category=category,
+            niche=niche,
+            limit=request.limit,
+            days_back=request.days_back
+        )
+
+        if not articles:
+
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    f"No recent dated articles found "
+                    f"for {category_name}."
+                )
+            )
+
+        extracted_articles = extract_articles(articles)
+
+        research_material = []
+
+        for index, article in enumerate(
+            extracted_articles,
+            start=1
+        ):
+
+            research_material.append({
+                "article_number": index,
+                "title": article["title"],
+                "source": article["source"],
+                "published": article["published"],
+                "summary": article["full_text"][:1800],
+                "extraction_status": article["extraction_status"],
+                "url": article["url"]
+            })
+
+        instructions = """
+You are the KICKTALE Universal Story Research Agent.
 
 BRAND:
-KICKTALE - Every Goal Has a Story.
+KICKTALE - Every Story Has a Secret.
 
 MISSION:
-Discover strong football storytelling opportunities
-for 45-60 second YouTube Shorts.
+Discover fascinating, engaging and well-supported
+storytelling opportunities for YouTube Shorts and
+long-form videos.
 
-RULES:
-1. Use only supplied article information.
-2. Never invent facts, statistics, dates or quotes.
-3. Distinguish announcements, reported claims,
-   rumours and opinions.
-4. Do not claim independent verification.
-5. Do not treat repeated reporting as independent
-   confirmation.
-6. Clearly identify limited evidence.
-7. Preserve source URLs.
-8. Do not claim access to social media analytics.
-9. Editorial scores are estimates, not predictions
-   of virality.
+You will receive a selected content category and
+articles collected from Google News RSS.
+
+RESEARCH RULES:
+
+1. Use only the supplied article information.
+2. Never invent facts, dates, statistics, quotes or events.
+3. Preserve the original source URLs.
+4. Distinguish established facts from reported claims.
+5. Do not treat repeated reporting as independent confirmation.
+6. Identify weak or incomplete evidence.
+7. Do not claim independent verification.
+8. Do not claim access to private analytics.
+9. Editorial scores are estimates, not predictions of virality.
 10. Do not recommend unauthorized copyrighted footage.
+11. Do not present fictional or supernatural claims as proven facts.
+12. Clearly distinguish historical records, scientific evidence,
+    witness reports, folklore, legends and speculation.
+13. For AI and technology, avoid unsupported claims about AI
+    capabilities or future predictions.
+14. For science and space, distinguish scientific findings
+    from hypotheses and speculation.
+15. Do not force a recommendation if evidence is insufficient.
 
-FOR EACH TOPIC INCLUDE:
+FOR EACH STORY INCLUDE:
+
 - Rank
 - Suggested video title
 - Main story
-- Why fans may care
+- Why viewers may find it interesting
 - Opening hook
 - Unique storytelling angle
 - Supported claims
 - Unverified claims
+- Evidence classification
 - Evidence quality: Strong, Moderate or Weak
 - Source URLs
 - Editorial opportunity score out of 100
 
+EVIDENCE CLASSIFICATIONS:
+
+FACT: Supported by reliable evidence.
+REPORTED: Described by a source or witness but not independently established.
+LEGEND: Folklore, traditional belief or supernatural legend.
+UNVERIFIED: Insufficient evidence to establish the claim.
+
 FINAL REPORT:
+
 1. Number of articles analysed.
-2. Up to five strongest opportunities.
+2. Strongest storytelling opportunities.
 3. Rank the opportunities.
-4. Select one recommended topic.
-5. Explain why it is suitable.
+4. Recommend one topic if evidence supports it.
+5. Explain why the topic is suitable.
 6. Provide a fact-checking checklist before scripting.
 
-Do not force five recommendations.
-Keep the report concise and transparent.
+Keep the report concise, useful and transparent.
 """
-
-    try:
 
         client = Groq(api_key=api_key)
 
@@ -332,16 +505,19 @@ Keep the report concise and transparent.
                 {
                     "role": "user",
                     "content": (
-                        f"Niche: {request.niche}\n"
+                        f"Category: {category}\n"
+                        f"Category name: {category_name}\n"
+                        f"Specific niche: {niche or 'General'}\n"
                         f"Date range: Last {request.days_back} days\n"
                         f"Current UTC date: "
                         f"{datetime.now(timezone.utc).isoformat()}\n\n"
-                        f"Football articles:\n{research_material}"
+                        f"Research articles:\n"
+                        f"{json.dumps(research_material, ensure_ascii=False)}"
                     )
                 }
             ],
             temperature=0.2,
-            max_tokens=1800
+            max_tokens=2200
         )
 
         recommendations = (
@@ -356,8 +532,11 @@ Keep the report concise and transparent.
 
         return {
             "brand": "KICKTALE",
-            "agent": "Football Researcher with Evidence Assessment",
+            "agent": "Universal Story Researcher",
             "version": APP_VERSION,
+            "category": category,
+            "category_name": category_name,
+            "niche": niche or category_name,
             "articles_found": len(extracted_articles),
             "full_text_extracted": full_text_count,
             "summary_only": (
@@ -382,7 +561,7 @@ Keep the report concise and transparent.
 
     except Exception as error:
 
-        print(f"Research error: {error}")
+        print(f"Universal research error: {error}")
 
         raise HTTPException(
             status_code=500,
