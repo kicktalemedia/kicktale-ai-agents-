@@ -1,12 +1,12 @@
 
-
 import os
+import re
 import time
 import requests
 
-from typing import List, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
+from typing import Optional, List
 
 
 router = APIRouter()
@@ -16,13 +16,43 @@ PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY")
 IMAGE_API = "https://pixabay.com/api/"
 VIDEO_API = "https://pixabay.com/api/videos/"
 
+CACHE = {}
 CACHE_DURATION = 86400
-cache = {}
 
+SESSION = requests.Session()
 
-# -----------------------------
-# REQUEST MODELS
-# -----------------------------
+# Terms that strongly indicate American football.
+AMERICAN_FOOTBALL_TERMS = {
+    "american-football",
+    "quarterback",
+    "touchdown",
+    "pigskin",
+    "linebacker",
+    "nfl",
+    "field-goal",
+    "end-zone",
+    "gridiron",
+    "offensive-line",
+    "defensive-line",
+    "tackle-football"
+}
+
+SOCCER_TERMS = {
+    "soccer",
+    "football",
+    "soccer-ball",
+    "footballer",
+    "football-pitch",
+    "goalkeeper",
+    "goalpost",
+    "dribbling",
+    "penalty",
+    "striker",
+    "midfielder",
+    "football-stadium",
+    "soccer-player"
+}
+
 
 class Scene(BaseModel):
     scene_number: int
@@ -38,39 +68,107 @@ class StockAssetRequest(BaseModel):
     orientation: str = "vertical"
 
 
-# -----------------------------
-# CACHE
-# -----------------------------
-
-def get_cached(key):
-    item = cache.get(key)
-
-    if item and time.time() - item["time"] < CACHE_DURATION:
-        return item["data"]
-
-    return None
+def clean_query(text: str) -> str:
+    text = re.sub(r"[^a-zA-Z0-9\s-]", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    return text.strip().lower()
 
 
-def save_cache(key, data):
-    cache[key] = {
+def get_tags(item: dict) -> set:
+    tags = item.get("tags", "")
+    return {
+        clean_query(tag).replace(" ", "-")
+        for tag in tags.split(",")
+        if tag.strip()
+    }
+
+
+def is_american_football(item: dict) -> bool:
+    tags = get_tags(item)
+
+    if tags.intersection(AMERICAN_FOOTBALL_TERMS):
+        return True
+
+    return False
+
+
+def relevance_score(item: dict, search_terms: List[str]) -> int:
+    tags = get_tags(item)
+    score = 0
+
+    # Reward soccer-specific results.
+    score += len(tags.intersection(SOCCER_TERMS)) * 5
+
+    # Reward matching the actual scene search terms.
+    searchable_tags = " ".join(tags)
+
+    for term in search_terms:
+        words = clean_query(term).split()
+
+        for word in words:
+            if len(word) > 2 and word in searchable_tags:
+                score += 2
+
+    # Reward popular Pixabay content slightly.
+    score += min(item.get("likes", 0) // 100, 5)
+
+    return score
+
+
+def get_cached(key: str):
+    entry = CACHE.get(key)
+
+    if not entry:
+        return None
+
+    if time.time() - entry["time"] > CACHE_DURATION:
+        CACHE.pop(key, None)
+        return None
+
+    return entry["data"]
+
+
+def set_cached(key: str, data):
+    CACHE[key] = {
         "time": time.time(),
         "data": data
     }
 
 
-# -----------------------------
-# SEARCH HELPER
-# -----------------------------
+def pixabay_search(endpoint: str, query: str, orientation: str):
+    if not PIXABAY_API_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="PIXABAY_API_KEY is not configured."
+        )
 
-def pixabay_search(url, params, cache_key):
+    cache_key = f"{endpoint}:{query}:{orientation}"
 
     cached = get_cached(cache_key)
-
     if cached is not None:
         return cached
 
+    params = {
+        "key": PIXABAY_API_KEY,
+        "q": query,
+        "safesearch": "true",
+        "order": "popular",
+        "per_page": 30
+    }
+
+    if endpoint == "image":
+        params.update({
+            "image_type": "photo",
+            "category": "sports"
+        })
+
+        if orientation in ["vertical", "horizontal"]:
+            params["orientation"] = orientation
+
     try:
-        response = requests.get(
+        url = IMAGE_API if endpoint == "image" else VIDEO_API
+
+        response = SESSION.get(
             url,
             params=params,
             timeout=20
@@ -79,185 +177,224 @@ def pixabay_search(url, params, cache_key):
         response.raise_for_status()
         data = response.json()
 
-        save_cache(cache_key, data)
+        if "hits" not in data:
+            raise HTTPException(
+                status_code=502,
+                detail="Unexpected response from Pixabay."
+            )
 
-        return data
+        hits = data["hits"]
+        set_cached(cache_key, hits)
 
-    except requests.RequestException as error:
+        return hits
+
+    except requests.RequestException:
         raise HTTPException(
             status_code=502,
-            detail=f"Pixabay API request failed: {str(error)}"
+            detail="Could not connect to Pixabay. Please try again."
         )
 
 
-# -----------------------------
-# IMAGE SEARCH
-# -----------------------------
-
-def search_images(query, limit, orientation):
-
-    params = {
-        "key": PIXABAY_API_KEY,
-        "q": query,
-        "image_type": "photo",
-        "orientation": orientation,
-        "safesearch": "true",
-        "order": "popular",
-        "per_page": limit
+def build_image_asset(item: dict) -> dict:
+    return {
+        "asset_id": item.get("id"),
+        "asset_type": "STOCK_IMAGE",
+        "title": item.get("tags", ""),
+        "creator": item.get("user", "Unknown"),
+        "source": "Pixabay",
+        "source_page": item.get("pageURL"),
+        "preview_url": item.get("webformatURL"),
+        "asset_url": item.get("largeImageURL")
+        or item.get("webformatURL"),
+        "download_status": "SEARCH_ONLY",
+        "licence_review_required": True
     }
 
-    cache_key = f"image:{query}:{limit}:{orientation}"
 
-    data = pixabay_search(
-        IMAGE_API,
-        params,
-        cache_key
+def build_video_asset(item: dict) -> dict:
+    videos = item.get("videos", {})
+
+    # Prefer medium-quality video, then small, then large.
+    selected = (
+        videos.get("medium")
+        or videos.get("small")
+        or videos.get("large")
+        or {}
     )
 
-    results = []
-
-    for item in data.get("hits", []):
-
-        results.append({
-            "asset_id": item.get("id"),
-            "asset_type": "STOCK_IMAGE",
-            "title": item.get("tags"),
-            "creator": item.get("user"),
-            "source": "Pixabay",
-            "source_page": item.get("pageURL"),
-            "preview_url": item.get("previewURL"),
-            "asset_url": item.get("largeImageURL"),
-            "download_status": "SEARCH_ONLY",
-            "licence_review_required": True
-        })
-
-    return results
-
-
-# -----------------------------
-# VIDEO SEARCH
-# -----------------------------
-
-def search_videos(query, limit):
-
-    params = {
-        "key": PIXABAY_API_KEY,
-        "q": query,
-        "safesearch": "true",
-        "order": "popular",
-        "per_page": limit
+    return {
+        "asset_id": item.get("id"),
+        "asset_type": "STOCK_VIDEO",
+        "title": item.get("tags", ""),
+        "creator": item.get("user", "Unknown"),
+        "source": "Pixabay",
+        "source_page": item.get("pageURL"),
+        "preview_url": selected.get("thumbnail"),
+        "asset_url": selected.get("url"),
+        "duration_seconds": item.get("duration"),
+        "download_status": "SEARCH_ONLY",
+        "licence_review_required": True
     }
 
-    cache_key = f"video:{query}:{limit}"
 
-    data = pixabay_search(
-        VIDEO_API,
-        params,
-        cache_key
-    )
+def search_scene_assets(
+    scene: Scene,
+    results_per_type: int,
+    orientation: str,
+    globally_used_ids: set
+):
+    search_terms = scene.stock_search_terms[:5]
 
-    results = []
+    if not search_terms:
+        fallback = (
+            scene.visual_concept
+            or scene.visual_description
+            or scene.narration
+            or "soccer stadium"
+        )
+        search_terms = [fallback]
 
-    for item in data.get("hits", []):
+    # Always add soccer to help avoid American football.
+    queries = []
 
-        video_files = item.get("videos", {})
+    for term in search_terms:
+        query = clean_query(term)
 
-        selected = (
-            video_files.get("medium")
-            or video_files.get("small")
-            or video_files.get("large")
-            or {}
+        if "soccer" not in query:
+            query = "soccer " + query
+
+        queries.append(query)
+
+    image_candidates = {}
+    video_candidates = {}
+
+    for query in queries:
+        image_results = pixabay_search(
+            "image",
+            query,
+            orientation
         )
 
-        results.append({
-            "asset_id": item.get("id"),
-            "asset_type": "STOCK_VIDEO",
-            "title": item.get("tags"),
-            "creator": item.get("user"),
-            "source": "Pixabay",
-            "source_page": item.get("pageURL"),
-            "preview_url": selected.get("thumbnail"),
-            "asset_url": selected.get("url"),
-            "duration_seconds": item.get("duration"),
-            "download_status": "SEARCH_ONLY",
-            "licence_review_required": True
-        })
+        video_results = pixabay_search(
+            "video",
+            query,
+            orientation
+        )
 
-    return results
+        for item in image_results:
+            if is_american_football(item):
+                continue
 
+            asset_id = item.get("id")
 
-# -----------------------------
-# MAIN AGENT ENDPOINT
-# -----------------------------
+            if not asset_id or asset_id in globally_used_ids:
+                continue
+
+            score = relevance_score(item, search_terms)
+
+            if score > 0:
+                image_candidates[asset_id] = (
+                    score,
+                    item
+                )
+
+        for item in video_results:
+            if is_american_football(item):
+                continue
+
+            asset_id = item.get("id")
+
+            if not asset_id or asset_id in globally_used_ids:
+                continue
+
+            score = relevance_score(item, search_terms)
+
+            if score > 0:
+                video_candidates[asset_id] = (
+                    score,
+                    item
+                )
+
+    # Sort by relevance, highest first.
+    ranked_images = sorted(
+        image_candidates.values(),
+        key=lambda x: x[0],
+        reverse=True
+    )
+
+    ranked_videos = sorted(
+        video_candidates.values(),
+        key=lambda x: x[0],
+        reverse=True
+    )
+
+    selected_assets = []
+
+    for score, item in ranked_images[:results_per_type]:
+        selected_assets.append(build_image_asset(item))
+        globally_used_ids.add(item["id"])
+
+    for score, item in ranked_videos[:results_per_type]:
+        selected_assets.append(build_video_asset(item))
+        globally_used_ids.add(item["id"])
+
+    return {
+        "scene_number": scene.scene_number,
+        "visual_concept": scene.visual_concept,
+        "search_terms": search_terms,
+        "assets_found": len(selected_assets),
+        "assets": selected_assets,
+        "human_review_required": True
+    }
+
 
 @router.post("/find-stock-assets")
 def find_stock_assets(request: StockAssetRequest):
 
     if not PIXABAY_API_KEY:
         raise HTTPException(
-            status_code=500,
+            status_code=503,
             detail="PIXABAY_API_KEY is not configured."
         )
 
-    output = []
+    if not request.scenes:
+        raise HTTPException(
+            status_code=400,
+            detail="At least one scene is required."
+        )
+
+    globally_used_ids = set()
+    results = []
 
     for scene in request.scenes:
+        scene_result = search_scene_assets(
+            scene=scene,
+            results_per_type=request.results_per_type,
+            orientation=request.orientation,
+            globally_used_ids=globally_used_ids
+        )
 
-        search_terms = scene.stock_search_terms
+        results.append(scene_result)
 
-        if not search_terms:
-            fallback = (
-                scene.visual_concept
-                or scene.visual_description
-                or scene.narration
-                or ""
-            )
-
-            search_terms = [fallback]
-
-        assets = []
-
-        for query in search_terms[:2]:
-
-            if not query.strip():
-                continue
-
-            images = search_images(
-                query,
-                request.results_per_type,
-                request.orientation
-            )
-
-            videos = search_videos(
-                query,
-                request.results_per_type
-            )
-
-            assets.extend(images)
-            assets.extend(videos)
-
-        output.append({
-            "scene_number": scene.scene_number,
-            "visual_concept": scene.visual_concept,
-            "search_terms": search_terms,
-            "assets_found": len(assets),
-            "assets": assets,
-            "human_review_required": True
-        })
+    total_assets = sum(
+        scene["assets_found"]
+        for scene in results
+    )
 
     return {
         "brand": "KICKTALE",
         "agent": "Football Stock Asset Finder",
-        "version": "1.0.0",
+        "version": "2.0.0",
         "status": "completed",
-        "total_scenes": len(output),
-        "total_assets_found": sum(
-            scene["assets_found"] for scene in output
-        ),
+        "total_scenes": len(results),
+        "total_assets_found": total_assets,
         "licence_verified": False,
-        "results": output,
+        "results": results,
+        "human_review_required": True,
         "notice": (
-            "Search results only. Review licensing and usage "
-            "conditions before downloading or publishing."
+            "Results are filtered and ranked for soccer relevance. "
+            "American football terms are excluded, but visual review "
+            "is still required. Assets have not been downloaded and "
+            "licensing has not been independently verified."
         )
     }
