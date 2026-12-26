@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from agents.production_utils import test_gemini_connection, test_gemini_native_connection, test_gemini_model_access, test_google_network_connection
+from agents.production_utils import test_gemini_connection, test_gemini_native_connection, test_gemini_model_access, test_google_network_connection, test_gemini_generation_smoke
 from agents.research_agent import router as research_router
 from agents.verification_agent import router as verification_router
 from agents.story_selector_agent import router as story_selector_router
@@ -17,7 +17,7 @@ from agents.video_production_agent import router as video_production_router
 from agents.quality_control_agent import router as quality_control_router
 from agents.shorts_renderer_agent import router as shorts_renderer_router
 
-APP_VERSION = "11.4.0"
+APP_VERSION = "11.5.0"
 
 app = FastAPI(
     title="KICKTALE AI Agents",
@@ -91,6 +91,7 @@ def home():
             "ai_provider_native_test": "/ai-provider-native-test",
             "google_network_test": "/google-network-test",
             "gemini_model_access_test": "/gemini-model-access-test",
+            "gemini_generation_smoke_test": "/gemini-generation-smoke-test",
             "verification": "/verify-story",
             "story_selector": "/select-stories",
             "scriptwriter": "/write-script",
@@ -144,3 +145,9 @@ def health():
 def gemini_model_access_test():
     """Read-only check for Gemini API key and configured model access."""
     return test_gemini_model_access()
+
+
+@app.post("/gemini-generation-smoke-test")
+def gemini_generation_smoke_test():
+    """Send a tiny native Gemini generation request for diagnostics."""
+    return test_gemini_generation_smoke()
