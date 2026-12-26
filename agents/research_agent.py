@@ -1,5 +1,6 @@
 import os
 import re
+import base64
 import html
 import json
 import math
@@ -23,7 +24,7 @@ from agents.story_verification import verify_story_candidate
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "10.2.0"
+APP_VERSION = "10.3.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -235,21 +236,82 @@ def get_publisher(entry, title):
     return "Publisher not identified", "unknown"
 
 
+def _publisher_urls_from_google_page(page_url, page_html):
+    """Extract publisher destinations exposed in a Google News wrapper page."""
+    candidates = []
+
+    # Explicit canonical and Open Graph destinations.
+    candidates.extend(html.unescape(value) for value in re.findall(
+        r"""<(?:link|meta)[^>]+(?:href|content)=["']([^"']+)["'][^>]*>""",
+        page_html,
+        flags=re.IGNORECASE
+    ))
+
+    # Publisher URLs embedded in anchors or serialized page state.
+    candidates.extend(html.unescape(value) for value in re.findall(
+        r"""(?:href|url|canonicalUrl|originalUrl)["'\s:=]+(https?://[^"'\s<>]+)""",
+        page_html,
+        flags=re.IGNORECASE
+    ))
+
+    # Some Google News article IDs contain URL-safe base64 data. Treat decoded
+    # URLs only as candidates; accept only ordinary public publisher hostnames.
+    token = urlparse(page_url).path.rsplit("/", 1)[-1]
+    token = re.sub(r"[^A-Za-z0-9_-]", "", token)
+    for length in range(len(token), max(0, len(token) - 8), -1):
+        try:
+            fragment = token[:length]
+            padded = fragment + ("=" * (-len(fragment) % 4))
+            decoded = base64.urlsafe_b64decode(padded).decode("utf-8", errors="ignore")
+        except Exception:
+            continue
+        candidates.extend(re.findall(r"""https?://[^\s\x00-\x1f"'<>]+""", decoded))
+
+    for candidate in candidates:
+        candidate = candidate.rstrip(".,);]")
+        parsed = urlparse(candidate)
+        domain = get_domain(candidate)
+        if (
+            parsed.scheme in {"http", "https"}
+            and domain != "unknown"
+            and domain != "google.com"
+            and not domain.endswith(".google.com")
+        ):
+            return candidate, domain
+    return None, "unknown"
+
+
 def resolve_article_url(url):
-    """Resolve Google News redirect links when the publisher URL is exposed."""
+    """Resolve Google News URLs through redirects or publisher URLs in wrapper HTML."""
     if not url or not is_google_news_url(url):
         return url, get_domain(url), False
 
     try:
         request = Request(
             url,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; KICKTALEResearch/1.0)"}
+            headers={"User-Agent": "Mozilla/5.0 (compatible; KICKTALEStoryResearch/10.3)"}
         )
         with urlopen(request, timeout=URL_RESOLVE_TIMEOUT) as response:
             final_url = response.geturl()
-        domain = get_domain(final_url)
-        if domain != "unknown":
-            return final_url, domain, True
+            domain = get_domain(final_url)
+            if domain != "unknown":
+                return final_url, domain, True
+
+            headers = getattr(response, "headers", {})
+            content_type = headers.get("Content-Type", "") if hasattr(headers, "get") else ""
+            reader = getattr(response, "read", None)
+            page_html = reader(1_000_000).decode("utf-8", errors="ignore") if (
+                callable(reader) and ("html" in content_type.lower() or domain == "unknown")
+            ) else ""
+
+
+        if page_html:
+            publisher_url, publisher_domain = _publisher_urls_from_google_page(
+                final_url or url, page_html
+            )
+            if publisher_url:
+                return publisher_url, publisher_domain, True
+
     except (URLError, HTTPError, TimeoutError, socket.timeout, ValueError) as error:
         print(f"Publisher URL resolution failed: {str(error)[:160]}")
     except Exception as error:
