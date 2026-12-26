@@ -1263,7 +1263,7 @@ def research_trends(request: ResearchRequest):
             "selected_story": selected_story,
             "research_quality_assessment": assessment,
             "selection_explanation": (
-                Candidates are compared primarily using sampled recent YouTube video performance, "
+                "Candidates are compared primarily using sampled recent YouTube video performance, "
                 "then news coverage, publisher diversity, article publication freshness "
                 "and editorial potential. "
                 "Original-event freshness is reported separately and is never inferred from "
