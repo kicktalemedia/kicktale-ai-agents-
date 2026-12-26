@@ -963,7 +963,7 @@ def _youtube_api_get(endpoint, params, api_key):
     query = dict(params)
     query["key"] = api_key
     url = f"https://www.googleapis.com/youtube/v3/{endpoint}?{urlencode(query)}"
-    request = Request(url, headers={"User-Agent": "KICKTALEResearch/10.0"})
+    request = Request(url, headers={"User-Agent": "KICKTALEResearch/10.1"})
     with urlopen(request, timeout=12) as response:
         return json.loads(response.read().decode("utf-8"))
 
@@ -977,6 +977,9 @@ def get_youtube_demand_data(candidates):
         "successful_topics": 0,
         "empty_results": 0,
         "failed_topics": 0,
+        "relevant_videos_kept": 0,
+        "irrelevant_videos_excluded": 0,
+        "topics_below_minimum_relevance": 0,
         "sample_limit": YOUTUBE_RESEARCH_MAX_CANDIDATES,
         "lookback_days": YOUTUBE_LOOKBACK_DAYS,
         "errors": []
@@ -1087,6 +1090,10 @@ def get_youtube_demand_data(candidates):
             avg_daily = (
                 sum(relevant_daily) / len(relevant_daily) if relevant_daily else 0
             )
+            diagnostics["relevant_videos_kept"] += len(relevant_videos)
+            diagnostics["irrelevant_videos_excluded"] += raw_video_count - len(relevant_videos)
+            if len(relevant_videos) < MIN_RELEVANT_YOUTUBE_VIDEOS:
+                diagnostics["topics_below_minimum_relevance"] += 1
             results[key] = {
                 "available": True,
                 "keyword": keyword,
