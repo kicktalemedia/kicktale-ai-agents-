@@ -634,11 +634,11 @@ def request_ai_analysis(client, system_prompt, user_prompt):
 def candidate_matches_article(candidate, article):
     """Check that a cited article actually concerns the candidate event."""
     candidate_text = " ".join([
-        candidate.get("topic", ""),
-        candidate.get("suggested_title", ""),
-        candidate.get("trend_keyword", "")
+        clean_text(candidate.get("topic", "")),
+        clean_text(candidate.get("suggested_title", "")),
+        clean_text(candidate.get("trend_keyword", ""))
     ])
-    article_text = article.get("title", "") + " " + article.get("summary", "")
+    article_text = clean_text(article.get("title", "")) + " " + clean_text(article.get("summary", ""))
     candidate_tokens = _relevance_tokens(candidate_text)
     article_tokens = _relevance_tokens(article_text)
     shared = candidate_tokens.intersection(article_tokens)
@@ -815,8 +815,8 @@ def _relevance_tokens(text):
 def youtube_video_relevance(candidate, video_title):
     """Return a 0-100 title relevance score, or 0 for unrelated search noise."""
     candidate_text = " ".join([
-        candidate.get("topic", ""),
-        candidate.get("trend_keyword", "")
+        clean_text(candidate.get("topic", "")),
+        clean_text(candidate.get("trend_keyword", ""))
     ])
     candidate_tokens = _relevance_tokens(candidate_text)
     if len(candidate_tokens) < 2:
