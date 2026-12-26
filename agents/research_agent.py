@@ -967,14 +967,20 @@ def get_youtube_demand_data(candidates):
                 diagnostics["errors"].append("YouTube API request failed; check API key, quota and API enablement.")
             print(f"YouTube research failed for {keyword}: {type(error).__name__}")
 
-    if diagnostics["successful_topics"]:
+    has_video_samples = any(
+        value.get("available") and value.get("sampled_video_count", 0) > 0
+        for value in results.values()
+    )
+    if has_video_samples:
         status = "available" if not diagnostics["failed_topics"] else "partial_data"
     elif diagnostics["failed_topics"]:
         status = "provider_request_failed"
+    elif diagnostics["empty_results"]:
+        status = "no_recent_matching_videos"
     else:
         status = "no_usable_data"
     return {
-        "available": any(value.get("available") and value.get("sampled_video_count", 0) > 0 for value in results.values()),
+        "available": has_video_samples,
         "status": status,
         "provider": "YouTube Data API v3",
         "diagnostics": diagnostics,
@@ -1185,7 +1191,7 @@ def research_trends(request: ResearchRequest):
         if not candidates:
             return {
                 "brand": BRAND,
-                "agent": "Universal Trend Discovery and Story Selection Agent",
+                "agent": "YouTube-First Story Discovery and Selection Agent",
                 "version": APP_VERSION,
                 "status": "RESEARCH_INSUFFICIENT",
                 "research_period_days": request.days_back,
