@@ -75,7 +75,7 @@ class StoryVerificationV102Tests(unittest.TestCase):
             ],
             "overall_notes": "Three exact facts were extracted from the selected candidate source.",
         }
-        with patch("agents.story_verification._safe_fetch", return_value=page):
+        with patch("agents.story_verification._safe_fetch_detailed", return_value=(page, "inspected")):
             with patch("agents.story_verification._search_news", return_value=[]):
                 result = verify_story_candidate(
                     candidate, object(), lambda url: (url, "example.org", False),
