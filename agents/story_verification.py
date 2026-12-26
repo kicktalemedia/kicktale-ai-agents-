@@ -282,6 +282,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "title": _clean(title),
             "url": url,
             "domain": domain,
+            "detail": detail,
         })
 
     def diagnostics():
