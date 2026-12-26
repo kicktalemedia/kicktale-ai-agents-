@@ -988,7 +988,6 @@ def get_youtube_demand_data(candidates):
 
 
 def calculate_candidate_metrics(candidate, youtube_data):
-def calculate_candidate_metrics(candidate, youtube_data):
     related_articles = candidate.pop("_related_articles", [])
     domains = {
         a.get("source_domain") for a in related_articles
@@ -1060,11 +1059,8 @@ def calculate_candidate_metrics(candidate, youtube_data):
         scoring_method = "youtube_recent_video_performance_primary"
     else:
         youtube_score = None
-        score = (
-            coverage_score * 0.25 + diversity_score * 0.15
-            + publication_freshness * 0.20 + editorial_score * 0.40
-        )
-        scoring_method = "news_and_editorial_fallback_youtube_unavailable"
+        score = 0
+        scoring_method = "youtube_demand_unavailable_or_not_sampled"
 
     candidate["metrics"] = {
         "news_coverage_count": coverage_count,
