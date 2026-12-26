@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "9.6.0"
+APP_VERSION = "9.7.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -47,7 +47,12 @@ PROMOTION_TERMS = [
     "photos of the year", "best of the year",
     "christmas event", "holiday event", "tickets available",
     "buy tickets", "sponsored content", "giveaway",
-    "documentary trailer", "reality show"
+    "documentary trailer", "reality show",
+    "year-end roundup", "year end roundup", "weekly roundup",
+    "monthly roundup", "top stories of", "best stories of",
+    "most read stories", "what to watch", "coming soon",
+    "release date announced", "new season", "season premiere",
+    "episode recap", "celebrity news", "red carpet"
 ]
 
 CATEGORY_RULES = {
@@ -55,7 +60,8 @@ CATEGORY_RULES = {
         "anchors": ["artificial intelligence", " ai ", "machine learning",
             "robot", "robotics", "computer", "software", "technology",
             "algorithm", "chip", "semiconductor", "quantum", "cybersecurity",
-            "automation", "invention", "device", "digital"],
+            "automation", "invention", "device", "digital",
+            "computing", "supercomputing", "data center", "data centre"],
         "queries": ["artificial intelligence breakthrough research",
             "new technology invention robotics computing"],
         "retry_queries": ["AI research technology latest discovery",
@@ -66,7 +72,8 @@ CATEGORY_RULES = {
             "ancient", "historical", "history", "civilization",
             "civilisation", "artifact", "artefact", "excavation", "ruins",
             "empire", "medieval", "roman", "egyptian", "viking", "tomb",
-            "inscription", "prehistoric", "manuscript"],
+            "inscription", "prehistoric", "manuscript", "archaeological site",
+            "excavated", "excavation site"],
         "queries": ["archaeological discovery ancient civilization",
             "historical discovery new evidence ancient site"],
         "retry_queries": ["archaeologists discover ancient site",
@@ -76,7 +83,8 @@ CATEGORY_RULES = {
         "anchors": ["paranormal", "haunted", "haunting", "ghost",
             "apparition", "poltergeist", "supernatural",
             "reported encounter", "ghost investigation",
-            "unexplained activity"],
+            "unexplained activity", "reported haunting", "ghost hunters",
+            "paranormal investigation"],
         "queries": ["paranormal investigation reported haunting",
             "haunted place documented ghost encounter"],
         "retry_queries": ["paranormal investigation reported haunting",
@@ -87,7 +95,8 @@ CATEGORY_RULES = {
             "planet", "star", "galaxy", "universe", "telescope",
             "scientific", "science", "researcher", "scientist", "study",
             "discovery", "physics", "biology", "chemistry", "fossil",
-            "climate", "research paper", "scientific journal"],
+            "climate", "research paper", "scientific journal",
+            "peer reviewed", "peer-reviewed", "observatory", "space agency"],
         "queries": ["new space discovery NASA astronomy research",
             "scientific discovery published research study"],
         "retry_queries": ["new astronomy research discovery",
@@ -98,7 +107,8 @@ CATEGORY_RULES = {
             "bird", "reptile", "marine", "ocean", "forest", "ecosystem",
             "conservation", "endangered", "rare species", "habitat",
             "zoologist", "biologist", "nature", "migration", "behavior",
-            "behaviour", "bandicoot", "panda", "whale", "dolphin"],
+            "behaviour", "bandicoot", "panda", "whale", "dolphin",
+            "wild population", "new species", "species discovery"],
         "queries": ["rare animal wildlife discovery research",
             "unusual animal behavior scientific study"],
         "retry_queries": ["wildlife research new animal discovery",
@@ -119,7 +129,8 @@ CATEGORY_RULES = {
             "extraordinary", "remarkable", "miracle", "real story",
             "true story", "unexpected", "unlikely", "against all odds",
             "incredible", "stranded", "missing person", "reunited",
-            "record", "human story"],
+            "record", "human story", "rescued alive", "survived against",
+            "survival story"],
         "queries": ["extraordinary true story survival real event",
             "remarkable human story unusual real event"],
         "retry_queries": ["extraordinary real life survival story",
@@ -219,25 +230,30 @@ def is_promotional(article):
 
 
 def category_relevance(article, category_key):
+    """Require a meaningful title match or multiple independent summary signals."""
     rules = CATEGORY_RULES[category_key]
     title = normalize_text(article.get("title", ""))
     summary = normalize_text(article.get("summary", ""))
-    combined = f" {title} {summary} "
+    title_text = f" {title} "
+    summary_text = f" {summary} "
 
-    matches = [
-        term for term in rules["anchors"]
-        if f" {normalize_text(term).strip()} " in combined
-    ]
-    title_matches = [
-        term for term in rules["anchors"]
-        if f" {normalize_text(term).strip()} " in f" {title} "
-    ]
+    title_matches = {
+        normalize_text(term).strip()
+        for term in rules["anchors"]
+        if f" {normalize_text(term).strip()} " in title_text
+    }
+    summary_matches = {
+        normalize_text(term).strip()
+        for term in rules["anchors"]
+        if f" {normalize_text(term).strip()} " in summary_text
+    }
 
-    if not matches:
-        return False
-    if category_key in ("MYSTERIES", "UNBELIEVABLE_REAL_STORIES"):
-        return len(matches) >= 2 or len(title_matches) >= 1
-    return True
+    # A single vague word in an article description is not enough to classify it.
+    if title_matches:
+        return True
+    if len(summary_matches) >= 2:
+        return True
+    return False
 
 
 def is_duplicate(article, existing):
@@ -517,7 +533,17 @@ def analyze_one_category(client, category_key, articles):
                     )
                     for number in valid_numbers
                 )
-                iso_date_present = parsed_event_date.date().isoformat() in supplied_text
+                # normalize_text removes punctuation, so compare against raw supplied
+                # text instead. Accept only the exact ISO date, never an inferred date.
+                raw_supplied_text = " ".join(
+                    clean_text(
+                        selected_articles[number - 1].get("title", "") + " " +
+                        selected_articles[number - 1].get("summary", "")
+                    )
+                    for number in valid_numbers
+                )
+                exact_iso_date = parsed_event_date.date().isoformat()
+                iso_date_present = exact_iso_date in raw_supplied_text
                 if not iso_date_present:
                     event_date = None
             except (ValueError, TypeError):
@@ -591,10 +617,12 @@ def resolve_candidate_sources(candidates):
                 cache[original_url] = (direct_url, domain, resolved)
 
             article["direct_url"] = direct_url if resolved else None
-            article["url_resolution_status"] = "resolved" if resolved else (
-                "publisher_url_unavailable" if get_domain(original_url) == "news.google.com"
-                else "already_direct"
-            )
+            if resolved:
+                article["url_resolution_status"] = "resolved"
+            elif get_domain(original_url) == "news.google.com":
+                article["url_resolution_status"] = "unresolved_google_news_redirect"
+            else:
+                article["url_resolution_status"] = "already_direct"
             if resolved and domain != "unknown":
                 article["source_domain"] = domain
 
@@ -762,6 +790,16 @@ def calculate_candidate_metrics(candidate, trends):
         for a in related_articles
     ]
     candidate["verification_status"] = "NOT_INDEPENDENTLY_VERIFIED"
+    candidate["event_date_research_status"] = (
+        "date_explicit_in_rss_text_only" if original_event_date
+        else "requires_independent_research"
+    )
+    candidate["publisher_link_quality"] = (
+        "all_direct_publisher_links" if related_articles and all(
+            a.get("url_resolution_status") in ("resolved", "already_direct")
+            for a in related_articles
+        ) else "one_or_more_google_news_redirects_unresolved"
+    )
     return candidate
 
 
@@ -882,9 +920,10 @@ def research_trends(request: ResearchRequest):
             "category_article_counts": category_counts,
             "articles_found": len(articles),
             "ai_analysis_strategy": (
-                "Category filtering, promotion exclusion, cross-category deduplication, "
-                "sequential AI analysis, rate-limit backoff, candidate-source URL resolution, "
-                "separate publication and original-event freshness, and strict quality gates."
+                "Stricter title-led category relevance, expanded promotion and roundup exclusion, "
+                "cross-category deduplication, sequential AI analysis, rate-limit backoff, "
+                "honest publisher-link resolution status, exact-date validation, separate "
+                "publication and original-event freshness, and strict quality gates."
             ),
             "story_candidates_found": len(ranked_candidates),
             "minimum_candidates_required": MIN_STORY_CANDIDATES,
