@@ -98,5 +98,32 @@ class MediaAgentTests(unittest.TestCase):
         self.assertTrue(story["fact_check_required"])
 
 
+    def test_video_plan_accepts_scriptwriter_response_and_voiceover_plan(self):
+        request = VideoProductionRequest(
+            headline="A hidden discovery",
+            script={"scripts": {"shorts": {"scenes": [
+                {"scene_number": 1, "narration": "Opening narration", "visual_description": "Ancient city"},
+            ]}}},
+            voiceover_plan={"segments": [{"text": "Opening narration"}]},
+        )
+        result = plan_video_production(request)
+        self.assertTrue(result["project"]["voiceover_plan_attached"])
+        self.assertEqual(result["timeline"][0]["tracks"]["voiceover"]["delivery_plan"]["segments"][0]["text"], "Opening narration")
+
+    def test_quality_control_can_review_long_form_inside_scriptwriter_response(self):
+        long_narration = " ".join(["Researchers carefully examined the evidence and compared it with earlier findings."] * 110)
+        request = QualityControlRequest(
+            headline="A long historical investigation",
+            format="LONG_FORM",
+            script={"scripts": {"long_form": {
+                "full_narration": long_narration,
+                "chapters": [{"chapter_number": i, "visual_description": "Archive graphic"} for i in range(1, 11)],
+            }}},
+        )
+        result = run_deterministic_checks(request)
+        self.assertEqual(result["format"], "LONG_FORM")
+        self.assertEqual(result["scene_count"], 10)
+
+
 if __name__ == "__main__":
     unittest.main()
