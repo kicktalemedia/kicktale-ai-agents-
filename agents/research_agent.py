@@ -7,6 +7,7 @@ import math
 import time
 import calendar
 import socket
+import threading
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from urllib.parse import quote, urlencode, urlparse
@@ -43,6 +44,7 @@ MAX_CANDIDATES_PER_CATEGORY = 2
 REQUEST_DELAY_SECONDS = 1
 MAX_RATE_LIMIT_RETRIES = 3
 MAX_GROQ_RATE_LIMIT_WAIT_SECONDS = 120
+GROQ_RATE_LIMIT_STATE = threading.local()
 URL_RESOLVE_TIMEOUT = 5
 YOUTUBE_RESEARCH_MAX_CANDIDATES = 6
 YOUTUBE_LOOKBACK_DAYS = 30
@@ -729,10 +731,27 @@ def groq_rate_limit_wait_seconds(metadata, fallback_seconds):
     return float(fallback_seconds)
 
 
+def groq_token_budget_wait_seconds(metadata, prompt_characters, max_output_tokens):
+    """Estimate whether the last reported TPM allowance can cover the next call."""
+    try:
+        remaining = int(metadata.get("x-ratelimit-remaining-tokens", "-1"))
+    except (TypeError, ValueError):
+        remaining = -1
+    if remaining < 0:
+        return None
+    estimated_prompt_tokens = math.ceil(max(0, prompt_characters) / 4)
+    estimated_completion_reserve = min(max(0, max_output_tokens), 1200)
+    estimated_request_tokens = estimated_prompt_tokens + estimated_completion_reserve
+    if remaining >= estimated_request_tokens:
+        return 0.0
+    return parse_groq_duration(metadata.get("x-ratelimit-reset-tokens"))
+
+
 def _log_groq_rate_limit_headers(headers):
     """Log quota telemetry only; never log request payloads or credentials."""
     if not headers:
         return
+    GROQ_RATE_LIMIT_STATE.headers = dict(headers)
     safe = {
         key: headers[key] for key in (
             "x-ratelimit-remaining-requests",
@@ -771,6 +790,23 @@ def request_ai_analysis(client, system_prompt, user_prompt):
 
             if rate_limit_retries == 0 and not retry_token_budget and json_mode:
                 time.sleep(REQUEST_DELAY_SECONDS)
+
+            # Use the last successful response's TPM headers to avoid knowingly
+            # sending a request larger than the remaining minute allowance.
+            last_headers = getattr(GROQ_RATE_LIMIT_STATE, "headers", {})
+            token_wait = groq_token_budget_wait_seconds(
+                last_headers,
+                len(system_prompt) + len(user_prompt),
+                token_budget
+            )
+            if token_wait and token_wait > 0:
+                if token_wait > MAX_GROQ_RATE_LIMIT_WAIT_SECONDS:
+                    raise GroqRateLimitStop(
+                        "The remaining Groq token allowance is too low and its reset is beyond the safe request wait. Retry after the token reset.",
+                        last_headers
+                    )
+                print(f"Groq token budget low. Waiting {token_wait:.1f}s for TPM reset.")
+                time.sleep(token_wait + 0.5)
 
             completion_api = client.chat.completions
             raw_api = getattr(completion_api, "with_raw_response", None)
@@ -823,6 +859,8 @@ def request_ai_analysis(client, system_prompt, user_prompt):
 
         except RateLimitError as error:
             metadata = extract_groq_rate_limit_headers(error)
+            if metadata:
+                GROQ_RATE_LIMIT_STATE.headers = dict(metadata)
             try:
                 requests_remaining = int(metadata.get("x-ratelimit-remaining-requests", "-1"))
             except (TypeError, ValueError):
