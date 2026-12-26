@@ -245,6 +245,10 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
     if not inspected:
         return {
             "status": "insufficient_evidence",
+            "evidence_quality": "weak",
+            "evidence_facts_count": 0,
+            "corroborated_evidence_facts_count": 0,
+            "script_ready": False,
             "sources_inspected": 0,
             "distinct_publishers": 0,
             "primary_sources": [],
@@ -280,6 +284,10 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
     except Exception as error:
         return {
             "status": "verification_unavailable",
+            "evidence_quality": "weak",
+            "evidence_facts_count": 0,
+            "corroborated_evidence_facts_count": 0,
+            "script_ready": False,
             "sources_inspected": len(inspected),
             "distinct_publishers": len({s["domain"] for s in inspected}),
             "primary_sources": [s["domain"] for s in inspected if s["primary_source"]],
@@ -355,13 +363,26 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
         event_date = None
 
     classifications = [item["classification"] for item in verified_claims]
-    status = (
-        "corroborated" if classifications and all(x == "CORROBORATED" for x in classifications)
-        else "reported" if any(x in {"CORROBORATED", "REPORTED"} for x in classifications)
-        else "insufficient_evidence"
+    corroborated_facts = [item for item in evidence_facts if item["classification"] == "CORROBORATED"]
+    # Evidence readiness is based on quote-validated facts, not merely a broad claim label.
+    # Three concrete facts is the minimum editorial threshold for a 50–55 second Short.
+    if len(evidence_facts) >= 3 and classifications and all(x == "CORROBORATED" for x in classifications):
+        status = "corroborated"
+    elif len(evidence_facts) >= 3:
+        status = "reported"
+    else:
+        status = "insufficient_evidence"
+    evidence_quality = (
+        "strong" if len(evidence_facts) >= 3 and corroborated_facts
+        else "partial" if evidence_facts
+        else "weak"
     )
     return {
         "status": status,
+        "evidence_quality": evidence_quality,
+        "evidence_facts_count": len(evidence_facts),
+        "corroborated_evidence_facts_count": len(corroborated_facts),
+        "script_ready": len(evidence_facts) >= 3,
         "sources_inspected": len(inspected),
         "distinct_publishers": len({s["domain"] for s in inspected}),
         "primary_sources": sorted(primary_domains),
