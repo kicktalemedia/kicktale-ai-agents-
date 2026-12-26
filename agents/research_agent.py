@@ -20,13 +20,14 @@ from pydantic import BaseModel, Field
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "9.9.0"
+APP_VERSION = "9.9.1"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 AI_ARTICLES_PER_CATEGORY = 6
 MAX_SUMMARY_LENGTH = 180
-AI_MAX_TOKENS = 1200
+AI_MAX_TOKENS = 2400
+AI_RETRY_MAX_TOKENS = 3600
 MIN_STORY_CANDIDATES = 3
 MIN_WINNER_ARTICLES = 2
 MIN_WINNER_SOURCES = 2
@@ -515,36 +516,81 @@ Return no more than TWO candidates. Keep fields concise. JSON only.
 
 
 def request_ai_analysis(client, system_prompt, user_prompt):
-    for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+    """Request valid JSON, recovering from truncation and Groq JSON-mode validation errors."""
+    rate_limit_retries = 0
+    token_budget = AI_MAX_TOKENS
+    retry_token_budget = False
+    json_mode = True
+    json_mode_fallback_used = False
+
+    while True:
         try:
-            if attempt == 0:
-                time.sleep(REQUEST_DELAY_SECONDS)
-            response = client.chat.completions.create(
-                model=GROQ_MODEL,
-                messages=[
+            request_args = {
+                "model": GROQ_MODEL,
+                "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                temperature=0.1,
-                max_tokens=AI_MAX_TOKENS,
-                response_format={"type": "json_object"}
-            )
+                "temperature": 0.1,
+                "max_tokens": token_budget
+            }
+            if json_mode:
+                request_args["response_format"] = {"type": "json_object"}
+
+            if rate_limit_retries == 0 and not retry_token_budget and json_mode:
+                time.sleep(REQUEST_DELAY_SECONDS)
+
+            response = client.chat.completions.create(**request_args)
             choice = response.choices[0]
             content = choice.message.content or ""
             print(f"Groq finish_reason={choice.finish_reason}")
+
             if choice.finish_reason == "length":
-                raise ValueError("Groq response was truncated.")
-            return parse_json_response(content)
+                if not retry_token_budget:
+                    retry_token_budget = True
+                    token_budget = AI_RETRY_MAX_TOKENS
+                    print(
+                        "Groq response was truncated. Retrying once with "
+                        f"{AI_RETRY_MAX_TOKENS} output tokens."
+                    )
+                    continue
+                raise ValueError("Groq response remained truncated after the larger-token retry.")
+
+            try:
+                return parse_json_response(content)
+            except (ValueError, json.JSONDecodeError):
+                if json_mode and not json_mode_fallback_used:
+                    json_mode = False
+                    json_mode_fallback_used = True
+                    token_budget = AI_RETRY_MAX_TOKENS
+                    print("Groq JSON-mode output was invalid. Retrying without response_format.")
+                    continue
+                raise
 
         except RateLimitError:
-            if attempt >= MAX_RATE_LIMIT_RETRIES:
+            if rate_limit_retries >= MAX_RATE_LIMIT_RETRIES:
                 raise
-            wait_seconds = 20 * (2 ** attempt)
-            print(f"Groq rate limit. Waiting {wait_seconds}s before retry {attempt + 1}.")
+            wait_seconds = 20 * (2 ** rate_limit_retries)
+            rate_limit_retries += 1
+            print(
+                f"Groq rate limit. Waiting {wait_seconds}s before retry "
+                f"{rate_limit_retries}."
+            )
             time.sleep(wait_seconds)
 
-    raise ValueError("AI analysis could not be completed.")
-
+        except Exception as error:
+            error_text = str(error).lower()
+            if (
+                "json_validate_failed" in error_text
+                and json_mode
+                and not json_mode_fallback_used
+            ):
+                json_mode = False
+                json_mode_fallback_used = True
+                token_budget = AI_RETRY_MAX_TOKENS
+                print("Groq rejected JSON mode. Retrying once without response_format.")
+                continue
+            raise
 
 def analyze_one_category(client, category_key, articles):
     category = CATEGORIES[category_key]
