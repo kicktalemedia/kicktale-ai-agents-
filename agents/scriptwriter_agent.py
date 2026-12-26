@@ -5,13 +5,13 @@ import re
 from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException
 from groq import BadRequestError, RateLimitError
-from agents.production_utils import get_groq_client
+from agents.production_utils import get_gemini_only_client
 from pydantic import BaseModel, Field
 
 load_dotenv()
 
 router = APIRouter()
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 
@@ -250,7 +250,7 @@ def create_script_completion(client, messages):
 
 @router.post("/write-script")
 def write_script(request: ScriptwriterRequest):
-    client = get_groq_client()
+    client = get_gemini_only_client()
     try:
         messages = [
             {
