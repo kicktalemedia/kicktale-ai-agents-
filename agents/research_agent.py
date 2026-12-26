@@ -26,13 +26,13 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 AI_ARTICLES_PER_CATEGORY = 6
 MAX_SUMMARY_LENGTH = 180
-AI_MAX_TOKENS = 1200
+AI_MAX_TOKENS = 3000
 MIN_STORY_CANDIDATES = 3
 MIN_WINNER_ARTICLES = 2
 MIN_WINNER_SOURCES = 2
 MAX_CANDIDATES_PER_CATEGORY = 2
 
-REQUEST_DELAY_SECONDS = 5
+REQUEST_DELAY_SECONDS = 1
 MAX_RATE_LIMIT_RETRIES = 3
 URL_RESOLVE_TIMEOUT = 5
 
@@ -515,35 +515,66 @@ Return no more than TWO candidates. Keep fields concise. JSON only.
 
 
 def request_ai_analysis(client, system_prompt, user_prompt):
-    for attempt in range(MAX_RATE_LIMIT_RETRIES + 1):
+    """
+    Retry transient Groq JSON-format failures and truncated completions.
+    A retry without response_format lets the strict prompt recover when the
+    provider's JSON-mode validator rejects an otherwise valid request.
+    """
+    last_error = None
+    for attempt in range(3):
         try:
             if attempt == 0:
                 time.sleep(REQUEST_DELAY_SECONDS)
-            response = client.chat.completions.create(
-                model=GROQ_MODEL,
-                messages=[
+
+            request_options = {
+                "model": GROQ_MODEL,
+                "messages": [
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
                 ],
-                temperature=0.1,
-                max_tokens=AI_MAX_TOKENS,
-                response_format={"type": "json_object"}
-            )
+                "temperature": 0.1,
+                "max_tokens": min(6000, AI_MAX_TOKENS + (attempt * 1500))
+            }
+            # Use JSON mode on the first attempt. If its validator rejects the
+            # response, retry with the explicit JSON-only prompt as fallback.
+            if attempt == 0:
+                request_options["response_format"] = {"type": "json_object"}
+
+            response = client.chat.completions.create(**request_options)
             choice = response.choices[0]
             content = choice.message.content or ""
-            print(f"Groq finish_reason={choice.finish_reason}")
+            print(f"Groq finish_reason={choice.finish_reason}, attempt={attempt + 1}")
+
             if choice.finish_reason == "length":
-                raise ValueError("Groq response was truncated.")
-            return parse_json_response(content)
+                last_error = ValueError("Groq response was truncated.")
+                continue
+
+            try:
+                return parse_json_response(content)
+            except (ValueError, json.JSONDecodeError) as error:
+                last_error = error
+                continue
 
         except RateLimitError:
             if attempt >= MAX_RATE_LIMIT_RETRIES:
                 raise
-            wait_seconds = 20 * (2 ** attempt)
+            wait_seconds = 10 * (2 ** attempt)
             print(f"Groq rate limit. Waiting {wait_seconds}s before retry {attempt + 1}.")
             time.sleep(wait_seconds)
+        except Exception as error:
+            last_error = error
+            message = str(error).lower()
+            retryable = (
+                "json_validate_failed" in message
+                or "failed to validate json" in message
+                or "invalid json" in message
+                or "response was truncated" in message
+            )
+            if not retryable or attempt == 2:
+                raise
+            print(f"Groq response-format issue; retrying attempt {attempt + 2}: {str(error)[:180]}")
 
-    raise ValueError("AI analysis could not be completed.")
+    raise ValueError(f"AI analysis could not produce valid complete JSON after retries: {last_error}")
 
 
 def analyze_one_category(client, category_key, articles):
