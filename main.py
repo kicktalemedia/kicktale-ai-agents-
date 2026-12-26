@@ -1,4 +1,6 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+import os
 
 from agents.research_agent import router as research_router
 from agents.verification_agent import router as verification_router
@@ -17,6 +19,22 @@ app = FastAPI(
     title="KICKTALE AI Agents",
     description="Universal, research-first storytelling and automated YouTube Shorts production system.",
     version=APP_VERSION,
+)
+
+frontend_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "KICKTALE_FRONTEND_ORIGINS",
+        "https://kicktale-creator.onrender.com,http://localhost:5173,http://127.0.0.1:5173"
+    ).split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=frontend_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
 )
 
 app.include_router(research_router)
