@@ -4,7 +4,7 @@ Universal, research-first story discovery and storytelling automation for KICKTA
 
 **Tagline:** Every Story Has a Secret.
 
-## Research pipeline (v10.5.0)
+## Research pipeline (v10.6.0)
 
 1. Discover recent stories across seven editorial categories.
 2. Cluster coverage about the same event and filter category false positives.
@@ -13,11 +13,12 @@ Universal, research-first story discovery and storytelling automation for KICKTA
 5. Classify claims conservatively: CORROBORATED requires at least two distinct publisher domains, including a primary/institutional source; secondary-only support is REPORTED; weak evidence is UNVERIFIED.
 6. Accept an original event date only when an exact ISO date and verbatim supporting quote are present in inspected article text. RSS publication dates are never treated as event dates.
 7. Match YouTube videos using story-specific terms as well as general topic overlap; reject generic category-only matches.
-8. Check minimum research availability before selection: at least two relevant articles, two identifiable publisher domains, and evidence quality that is not Weak.
-9. Rank eligible candidates by AI editorial/storytelling potential. Research depth is displayed as context; it does not replace story quality.
-10. YouTube views, popularity and engagement do not influence story ranking. YouTube results may remain visible as optional audience context only.
-11. Unknown event dates, unresolved publisher links, or incomplete automated verification are clearly flagged for manual review; they are not silently treated as verified.
-12. Require human approval and manual fact review before production or publishing.
+8. Evaluate each candidate on three weighted dimensions: 40% AI storytelling interest, 35% YouTube audience potential, and 25% research availability.
+9. Audience potential uses relevant recent YouTube view performance and available likes/comments engagement. Missing YouTube data receives a neutral fallback instead of disqualifying a story.
+10. Research availability considers relevant article coverage, publisher diversity, and available evidence/verification confidence. It contributes to the score but is not a hard minimum eligibility gate.
+11. Select the single highest-scoring story from the available candidates. The selected story is a recommendation, not a fact-checked guarantee.
+12. Unknown event dates, unresolved publisher links, weak evidence, and incomplete automated verification are displayed as advisories for manual review.
+13. Require human approval and manual fact review before production or publishing.
 
 ### Important limitations
 
@@ -26,7 +27,7 @@ Universal, research-first story discovery and storytelling automation for KICKTA
 - Some publisher pages block automated access, omit full text, or expose incomplete information. Those candidates remain insufficient rather than being upgraded on snippets alone.
 - A domain ending in .gov, .edu or .int is only a source-type signal; it does not automatically make every claim true.
 - The verification model is an evidence-assessment aid, not a guarantee of truth. Human review remains mandatory.
-- YouTube views divided by video age are lifetime daily-average proxies, not keyword search volume, real-time view velocity, or predictions.
+- YouTube views divided by video age are lifetime daily-average proxies, not keyword search volume, real-time view velocity, or predictions. Public like/comment counts may be unavailable for some videos.
 
 ## Environment variables
 
