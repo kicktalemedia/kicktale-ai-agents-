@@ -1,0 +1,9 @@
+{
+  "name": "KICKTALE Creator Studio",
+  "short_name": "KICKTALE",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#090c12",
+  "theme_color": "#090c12",
+  "description": "Research, write and render KICKTALE Shorts."
+}
