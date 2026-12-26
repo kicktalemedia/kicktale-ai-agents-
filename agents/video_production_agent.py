@@ -10,6 +10,7 @@ class VideoProductionRequest(BaseModel):
     script: dict
     visual_plan: list[dict] = Field(default_factory=list, max_length=30)
     stock_assets: list[dict] = Field(default_factory=list, max_length=200)
+    voiceover_plan: dict | None = None
     format: str = Field(default="SHORTS", pattern="^(SHORTS|LONG_FORM)$")
     aspect_ratio: str | None = None
     frame_rate: int = Field(default=30, ge=24, le=60)
@@ -18,6 +19,8 @@ class VideoProductionRequest(BaseModel):
 
 
 def _script_sections(script, format_name):
+    if isinstance(script.get("scripts"), dict):
+        script = script["scripts"]
     key = "shorts" if format_name == "SHORTS" else "long_form"
     nested = script.get(key) if isinstance(script, dict) else None
     if isinstance(nested, dict):
@@ -61,7 +64,7 @@ def plan_video_production(request: VideoProductionRequest):
                     "asset_candidates": assets,
                     "fallback": "Use a clearly labelled AI-generated illustration or original graphic if no suitable licensed asset is available."
                 },
-                "voiceover": {"narration_reference": narration, "recording_status": "NOT_RECORDED"},
+                "voiceover": {"narration_reference": narration, "delivery_plan": request.voiceover_plan, "recording_status": "NOT_RECORDED"},
                 "captions": {
                     "text": section.get("on_screen_caption", ""),
                     "style": "High-contrast, readable, safe-margin placement"
@@ -90,6 +93,7 @@ def plan_video_production(request: VideoProductionRequest):
             "resolution": resolution,
             "frame_rate": request.frame_rate,
             "timeline_order": "SCRIPT_ORDER",
+            "voiceover_plan_attached": request.voiceover_plan is not None,
             "human_approval_required": True
         },
         "timeline": timeline,
