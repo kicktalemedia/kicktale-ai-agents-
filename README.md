@@ -4,7 +4,7 @@ Universal, research-first story discovery and storytelling automation for KICKTA
 
 **Tagline:** Every Story Has a Secret.
 
-## Research pipeline (v10.6.0)
+## Research pipeline (v10.7.0)
 
 1. Discover recent stories across seven editorial categories.
 2. Cluster coverage about the same event and filter category false positives.
@@ -72,3 +72,14 @@ Research request:
 ```
 
 Omit `category` to research all seven categories. Human approval remains required.
+
+
+## Groq rate-limit reliability (v10.7.0)
+
+- Read Groq's documented `Retry-After` and `x-ratelimit-*` headers from rate-limit responses.
+- Prefer the provider's retry delay; when the token allowance is exhausted and no `Retry-After` is present, use the token reset duration.
+- Detect an exhausted daily request quota and stop retrying immediately.
+- Limit automatic waits to two minutes and stop with a clear HTTP 429 response for longer waits rather than holding a Render request open.
+- Log available request/token quota telemetry from successful raw API responses, without logging API keys or prompt contents.
+- Preserve the existing three-retry ceiling and exponential fallback when provider timing headers are unavailable.
+- This improves backoff and diagnostics; it cannot increase the Groq account's actual quota or guarantee that a run completes under a restrictive plan.
