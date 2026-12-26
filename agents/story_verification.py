@@ -373,6 +373,12 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "status": "skipped",
             "detail": "Tavily is not configured; KICKTALE will use the existing Google News RSS fallback.",
         }
+        search_diagnostics.append({
+            "provider": "Tavily",
+            "status": "not_configured",
+            "results_found": 0,
+            "detail": "Add TAVILY_API_KEY to enable Gemini-planned Tavily source discovery.",
+        })
 
     def record(status, url="", publisher="", title="", domain="", stage="candidate_source", detail="", source_origin="research_feed", content_origin="publisher_fetch"):
         if status not in {"inspected", "inspected_tavily_content"}:
