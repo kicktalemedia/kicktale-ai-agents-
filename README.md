@@ -4,7 +4,7 @@ Universal, research-first story discovery and storytelling automation for KICKTA
 
 **Tagline:** Every Story Has a Secret.
 
-## Research pipeline (v10.8.0)
+## Research pipeline (v10.9.0)
 
 1. Discover recent stories across seven editorial categories.
 2. Cluster coverage about the same event and filter category false positives.
@@ -56,14 +56,32 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 - Health: `/health`
 - API docs: `/docs`
 
-## Main endpoints
+## Specialist agents and endpoints
 
-- `POST /research-trends`
-- `POST /verify-story` (legacy football-specific endpoint; do not use for universal KICKTALE stories)
-- `POST /select-stories`
-- `POST /write-script`
-- `POST /plan-visuals`
-- `POST /find-stock-assets`
+- `POST /research-trends` — discover, compare, and select a leading story.
+- `POST /verify-story` — assess supplied claims against supplied sources.
+- `POST /select-stories` — universal editorial selection using 40% storytelling interest, 35% audience potential, and 25% research availability.
+- `POST /write-script` — create Shorts and long-form scripts.
+- `POST /plan-visuals` — create evidence-aware scene-by-scene visual direction.
+- `POST /find-stock-assets` — search general-purpose Pixabay images and video; no football-only filtering.
+- `POST /prepare-voiceover` — prepare narration segments, delivery directions, and pronunciation review notes. It does not synthesize audio.
+- `POST /plan-video-production` — create a timeline/editing manifest from scripts, visual plans, and asset candidates. It does not render a video.
+- `POST /quality-check` — run deterministic checks, with optional Groq editorial review. Publishing is never authorized by this endpoint.
+
+## Media production workflow
+
+1. Obtain a selected story and its evidence warnings from research.
+2. Generate Shorts and long-form scripts with `/write-script`.
+3. Send the relevant scenes to `/plan-visuals`.
+4. Search stock options with `/find-stock-assets`.
+5. Prepare narration with `/prepare-voiceover`.
+6. Build the edit timeline with `/plan-video-production`.
+7. Run `/quality-check` with the script, visual plan, and production plan.
+8. Review sources, licences, audio, and final export manually. Human approval is mandatory.
+
+### Media agent boundaries
+
+The voiceover endpoint prepares a recording/TTS brief but does not create an audio file. The video production endpoint creates an editing manifest but does not render or export a video. Actual audio synthesis and video rendering require separate media providers or editing software. Stock search results are not licence clearance; always review the original source terms.
 
 Research request:
 
@@ -85,7 +103,7 @@ Omit `category` to research all seven categories. Human approval remains require
 - This improves backoff and diagnostics; it cannot increase the Groq account's actual quota or guarantee that a run completes under a restrictive plan.
 
 
-## Universal scriptwriting (v2.0.0)
+## Universal scriptwriting
 
 The `POST /write-script` endpoint accepts a selected story and its available evidence, then generates both:
 - A YouTube Short script targeting approximately 55 seconds.

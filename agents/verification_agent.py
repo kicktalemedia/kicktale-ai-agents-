@@ -24,7 +24,7 @@ load_dotenv()
 
 router = APIRouter()
 
-APP_VERSION = "4.2.0"
+APP_VERSION = "5.0.0"
 
 GROQ_MODEL = os.getenv(
     "GROQ_MODEL",
@@ -32,9 +32,10 @@ GROQ_MODEL = os.getenv(
 )
 
 RSS_FEEDS = [
-    "https://feeds.bbci.co.uk/sport/football/rss.xml",
-    "https://www.espn.com/espn/rss/soccer/news",
-    "https://www.skysports.com/rss/12040",
+    "https://feeds.bbci.co.uk/news/world/rss.xml",
+    "https://www.theguardian.com/world/rss",
+    "https://www.sciencedaily.com/rss/top/science.xml",
+    "https://www.nasa.gov/rss/dyn/breaking_news.rss",
 ]
 
 TRUSTED_NEWS_DOMAINS = {
@@ -47,27 +48,28 @@ TRUSTED_NEWS_DOMAINS = {
     "theguardian.com",
     "apnews.com",
     "theathletic.com",
-    "goal.com",
-    "uefa.com",
-    "fifa.com",
-    "premierleague.com",
-    "laliga.com",
-    "bundesliga.com",
-    "legaseriea.it",
-    "ligue1.com",
+    "nature.com",
+    "scientificamerican.com",
+    "nationalgeographic.com",
+    "smithsonianmag.com",
+    "history.com",
+    "science.org",
+    "nasa.gov",
+    "noaa.gov",
+    "nih.gov",
+    "who.int",
+    "unesco.org",
+    "si.edu",
 }
 
-# Sources that can provide primary evidence.
-# A news article quoting an official is still secondary
-# evidence unless the original statement is supplied.
+# Sources that can provide primary evidence for KICKTALE's broad subject areas.
+# A news article quoting an official is still secondary evidence unless the original
+# statement, dataset, paper, archive record, or institutional page is supplied.
 PRIMARY_SOURCE_DOMAINS = {
-    "premierleague.com",
-    "uefa.com",
-    "fifa.com",
-    "laliga.com",
-    "bundesliga.com",
-    "legaseriea.it",
-    "ligue1.com",
+    "nasa.gov", "noaa.gov", "nih.gov", "nsf.gov", "who.int",
+    "unesco.org", "si.edu", "loc.gov", "archives.gov", "nationalarchives.gov.uk",
+    "europa.eu", "gov.uk", "gov.au", "gov.in", "gov.np",
+    "nature.com", "science.org", "cell.com", "pnas.org",
 }
 
 STOP_WORDS = {
@@ -480,7 +482,7 @@ def build_verification_prompt(topic, claims, evidence_by_claim):
         })
 
     return f"""
-You are the KICKTALE Football Fact Verification Agent.
+You are the KICKTALE Universal Fact and Evidence Verification Agent.
 
 TOPIC:
 {topic}
@@ -492,17 +494,15 @@ IMPORTANT CLASSIFICATION RULES:
 
 CONFIRMED:
 Use only when direct primary evidence is supplied.
-Examples: official club announcement, official league
-table, official federation statement, original interview
-transcript or original video supplied as evidence.
+Examples: an original research paper or dataset, official government or institutional
+statement, archive record, original interview transcript, or original video supplied as evidence.
 
 REPORTED:
 A reputable news publisher reports the claim, but
 primary evidence is not available.
 
 RUMOUR:
-A transfer or football claim is explicitly speculative
-or attributed to uncertain sources.
+A claim is explicitly speculative, alleged, folkloric, paranormal, or attributed to uncertain sources.
 
 OPINION:
 A prediction, analysis or personal interpretation.
@@ -520,11 +520,10 @@ STRICT RULES:
 5. Do not treat two articles from the same publisher
    as independent corroboration.
 6. A journalist reporting an interview is secondary
-   evidence, even when quoting the manager directly.
+   evidence, even when quoting an official or expert through a secondary publisher.
 7. Do not classify a news report as CONFIRMED.
-8. Do not confuse transfer interest with an agreed deal.
-9. Do not confuse an agreed transfer with a completed
-   transfer.
+8. Distinguish observation, interpretation, hypothesis, allegation, folklore, and established fact.
+9. Do not present a scientific hypothesis or paranormal report as proven fact.
 10. Use the supplied publication dates, not guessed dates.
 11. If evidence is insufficient, use UNVERIFIED.
 12. Clearly explain limitations.
@@ -584,7 +583,7 @@ def generate_verification_report(topic, claims, evidence_by_claim):
                 {
                     "role": "system",
                     "content": (
-                        "You are a strict football fact-checker. "
+                        "You are a strict universal fact-and-evidence checker. "
                         "Return valid JSON only. "
                         "Never invent evidence."
                     )
@@ -726,7 +725,7 @@ def verify_story(request: VerificationRequest):
 
     return {
         "brand": "KICKTALE",
-        "agent": "Football Fact Verification Agent",
+        "agent": "Universal Fact and Evidence Verification Agent",
         "version": APP_VERSION,
         "status": "completed",
         "topic": request.topic,
