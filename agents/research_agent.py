@@ -740,7 +740,7 @@ def groq_token_budget_wait_seconds(metadata, prompt_characters, max_output_token
     if remaining < 0:
         return None
     estimated_prompt_tokens = math.ceil(max(0, prompt_characters) / 4)
-    estimated_completion_reserve = min(max(0, max_output_tokens), 1200)
+    estimated_completion_reserve = max(0, max_output_tokens)
     estimated_request_tokens = estimated_prompt_tokens + estimated_completion_reserve
     if remaining >= estimated_request_tokens:
         return 0.0
@@ -1785,6 +1785,9 @@ def research_trends(request: ResearchRequest):
         raise HTTPException(status_code=500, detail="GROQ_API_KEY is missing.")
 
     try:
+        # Reset thread-local quota telemetry so a previous request cannot
+        # influence pacing for this research run.
+        GROQ_RATE_LIMIT_STATE.headers = {}
         print(f"KICKTALE Research Agent v{APP_VERSION} started.")
         articles = collect_all_categories(request.limit, request.days_back)
         articles = remove_cross_category_duplicate_articles(articles)
