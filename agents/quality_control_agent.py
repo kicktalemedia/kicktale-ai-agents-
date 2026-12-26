@@ -16,10 +16,15 @@ class QualityControlRequest(BaseModel):
     script: dict
     visual_plan: list[dict] = Field(default_factory=list, max_length=30)
     production_plan: dict | None = None
+    format: str = Field(default="SHORTS", pattern="^(SHORTS|LONG_FORM)$")
     include_ai_review: bool = False
 
 
-def _script_format(script):
+def _script_format(script, format_name):
+    if isinstance(script.get("scripts"), dict):
+        script = script["scripts"]
+    if format_name == "LONG_FORM" and isinstance(script.get("long_form"), dict):
+        return "LONG_FORM", script["long_form"], "chapters", 900, 1700, 10, 16
     if isinstance(script.get("shorts"), dict):
         return "SHORTS", script["shorts"], "scenes", 90, 150, 6, 8
     if isinstance(script.get("long_form"), dict):
@@ -30,7 +35,7 @@ def _script_format(script):
 
 
 def run_deterministic_checks(request):
-    fmt, selected, section_key, min_words, max_words, min_sections, max_sections = _script_format(request.script)
+    fmt, selected, section_key, min_words, max_words, min_sections, max_sections = _script_format(request.script, request.format)
     narration = str(selected.get("full_narration", ""))
     count = word_count(narration)
     sections = selected.get(section_key, [])
