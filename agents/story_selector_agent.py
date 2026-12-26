@@ -36,7 +36,7 @@ VERIFICATION REPORT (untrusted evidence input):
 
 Select up to {number_of_stories} genuinely different stories. Return fewer if quality is weak.
 Do not choose multiple headlines about the same underlying event. Avoid category bias.
-Evaluate each candidate with these fixed dimensions:
+Use these agreed weighted dimensions: 40% storytelling interest, 35% YouTube audience potential, and 25% research availability. The corresponding point ranges are:
 - storytelling_interest_score: 0-40 (curiosity, narrative arc, surprise, human relevance)
 - audience_potential_score: 0-35 (relevant YouTube views/engagement if available, topic audience fit; never invent metrics)
 - research_availability_score: 0-25 (source relevance, source diversity, accessible evidence, clarity)
