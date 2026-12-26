@@ -55,9 +55,6 @@ async def protect_dashboard_api(request: Request, call_next):
     return await call_next(request)
 
 
-    return await call_next(request)
-
-
 # Keep CORS outermost so browser clients also receive CORS headers on auth errors.
 # Render Static Site origins are configured in DASHBOARD_ORIGINS (comma-separated).
 # Wildcard is retained for backwards-compatible API deployments when unset.
