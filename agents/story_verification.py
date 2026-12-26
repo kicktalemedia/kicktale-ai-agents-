@@ -14,6 +14,7 @@ from urllib.parse import quote, urljoin, urlparse
 import feedparser
 import requests
 from bs4 import BeautifulSoup
+from groq import RateLimitError
 
 
 USER_AGENT = "Mozilla/5.0 (compatible; KICKTALEStoryResearch/10.2)"
@@ -179,7 +180,7 @@ Return JSON only:
 """
 
 
-def verify_story_candidate(candidate, groq_client, resolver):
+def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, rate_limit_exception_types=()):
     """Gather independently published article text and validate model citations."""
     topic = _clean(candidate.get("topic") or candidate.get("trend_keyword"))
     claims = (candidate.get("supported_claims") or [])[:1]
@@ -244,17 +245,24 @@ def verify_story_candidate(candidate, groq_client, resolver):
         }
 
     try:
-        completion = groq_client.chat.completions.create(
-            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
-            messages=[
-                {"role": "system", "content": "You are a cautious source-grounded fact checker. Return JSON only."},
-                {"role": "user", "content": _build_prompt(candidate, inspected)},
-            ],
-            temperature=0.1,
-            max_tokens=1800,
-            response_format={"type": "json_object"},
-        )
-        report = json.loads(completion.choices[0].message.content or "{}")
+        system_prompt = "You are a cautious source-grounded fact checker. Return JSON only."
+        user_prompt = _build_prompt(candidate, inspected)
+        if ai_requester is not None:
+            report = ai_requester(groq_client, system_prompt, user_prompt)
+        else:
+            completion = groq_client.chat.completions.create(
+                model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                temperature=0.1,
+                max_tokens=1800,
+                response_format={"type": "json_object"},
+            )
+            report = json.loads(completion.choices[0].message.content or "{}")
+    except (RateLimitError,) + tuple(rate_limit_exception_types):
+        raise
     except Exception as error:
         return {
             "status": "verification_unavailable",
