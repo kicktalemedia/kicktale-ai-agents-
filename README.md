@@ -11,10 +11,10 @@ Universal, research-first story discovery and automated YouTube Shorts productio
 3. Resolve Google News links where possible and inspect accessible publisher article text.
 4. Classify claims conservatively; the verification model is an evidence-assessment aid, not a guarantee of truth.
 5. Match relevant YouTube videos and evaluate storytelling interest, audience potential, and research availability.
-6. Select one leading story. Unknown dates, unresolved publisher links, and weak evidence remain warnings for human review.
-7. Require human approval and manual fact review before production.
+6. The dedicated Story Selector Agent receives the ranked candidates and verification summaries, then selects exactly one candidate using the 40% storytelling, 35% audience, and 25% research framework. Its selected candidate reference is checked against the original research results; a failed or invalid selection never falls back silently to the Research Agent ranking.
+7. Show evidence warnings and require human approval and manual fact review before production.
 
-## YouTube Shorts production (v11.0.0)
+## YouTube Shorts production (v11.1.0)
 
 KICKTALE's production renderer creates vertical Shorts only:
 - MP4, 1080x1920, 9:16, 30 fps.
