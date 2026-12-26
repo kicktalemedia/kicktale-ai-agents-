@@ -2000,6 +2000,7 @@ def research_trends(request: ResearchRequest):
             "selected_story": selected_story,
             "story_selection_agent": story_selection_agent,
             "story_selection_error": selection_error,
+            "recommendation": recommendation,
             "research_quality_assessment": assessment,
             "selection_explanation": (
                 "The dedicated Story Selector Agent makes the final editorial choice from the researched "
