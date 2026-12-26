@@ -4,22 +4,26 @@ Universal, YouTube-first story discovery and storytelling automation for KICKTAL
 
 **Tagline:** Every Story Has a Secret.
 
-## Research pipeline
+## Research pipeline (v10.2.0)
 
-1. Collect recent stories across seven editorial categories.
-2. Use Groq to identify specific, source-backed story candidates.
-3. Search YouTube for recent videos about the strongest candidates.
-4. Filter YouTube results against the candidate's actual topic; exclude unrelated keyword matches.
-5. Require at least two relevant recent videos and use median views-per-day proxies to reduce viral-outlier bias.
-6. Match AI-selected candidates back to the cited article titles and summaries; reject unrelated source articles.
-7. Apply category-specific exclusions for celebrity gossip, funding notices, promotions and evergreen listicles.
-8. Combine demand evidence with news coverage, publisher diversity, freshness and editorial potential.
-9. Keep the result as `RESEARCH_INSUFFICIENT` when required evidence is missing.
-10. Require independent verification and human approval before production or publishing.
+1. Discover recent stories across seven editorial categories.
+2. Cluster coverage about the same event and filter category false positives.
+3. Resolve Google News redirect links where the publisher destination is exposed.
+4. Search for additional reporting about the strongest candidates and inspect accessible publisher article text.
+5. Classify claims conservatively: CORROBORATED requires at least two distinct publisher domains, including a primary/institutional source; secondary-only support is REPORTED; weak evidence is UNVERIFIED.
+6. Accept an original event date only when an exact ISO date and verbatim supporting quote are present in inspected article text. RSS publication dates are never treated as event dates.
+7. Match YouTube videos using story-specific terms as well as general topic overlap; reject generic category-only matches.
+8. Keep story potential, audience demand and evidence confidence as separate scores.
+9. Keep research insufficient unless the candidate passes all required source, corroboration, event-date and demand gates.
+10. Require human approval before production or publishing.
 
-YouTube metrics are public video-performance signals, **not keyword search volume, real-time view velocity, or a guarantee of future views**. Only title-relevant videos count toward demand, and at least two relevant videos are required. The median views-per-day proxy reduces the influence of a single viral outlier. The API sample is capped to control quota use.
+### Important limitations
 
-Publisher-domain count is a coverage signal, not proof that sources are independent or claims are true. The research agent does not independently fact-check events; unknown event dates and unresolved publisher links keep the research status insufficient.
+- The independent verification stage samples up to six strongest editorial candidates per run to control request and model costs. Other candidates are explicitly marked as not attempted.
+- Some publisher pages block automated access, omit full text, or expose incomplete information. Those candidates remain insufficient rather than being upgraded on snippets alone.
+- A domain ending in .gov, .edu or .int is only a source-type signal; it does not automatically make every claim true.
+- The verification model is an evidence-assessment aid, not a guarantee of truth. Human review remains mandatory.
+- YouTube views divided by video age are lifetime daily-average proxies, not keyword search volume, real-time view velocity, or predictions.
 
 ## Environment variables
 
@@ -27,13 +31,11 @@ Required:
 - `GROQ_API_KEY`
 - `GROQ_MODEL` (default: `openai/gpt-oss-120b`)
 
-Required to enable YouTube demand research:
-- `YOUTUBE_API_KEY` — a Google Cloud API key with YouTube Data API v3 enabled.
+Required for YouTube demand research:
+- `YOUTUBE_API_KEY` — Google Cloud API key with YouTube Data API v3 enabled.
 
 Optional:
 - `PIXABAY_API_KEY`
-
-If `YOUTUBE_API_KEY` is absent or invalid, the research endpoint reports YouTube demand as unavailable and does not mark a candidate research-complete. Configure the key in Render → service → Environment, then redeploy.
 
 ## Run locally
 
@@ -44,28 +46,25 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 ## Render deployment
 
-- Build command: `pip install -r requirements.txt`
-- Start command: `uvicorn main:app --host 0.0.0.0 --port $PORT`
-- Set `GROQ_API_KEY` and `YOUTUBE_API_KEY` in Render Environment.
-- Health check: `/health`
+- Build: `pip install -r requirements.txt`
+- Start: `uvicorn main:app --host 0.0.0.0 --port $PORT`
+- Configure `GROQ_API_KEY` and `YOUTUBE_API_KEY` in Render Environment.
+- Health: `/health`
 - API docs: `/docs`
 
 ## Main endpoints
 
 - `POST /research-trends`
-- `POST /verify-story`
+- `POST /verify-story` (legacy football-specific endpoint; do not use for universal KICKTALE stories)
 - `POST /select-stories`
 - `POST /write-script`
 - `POST /plan-visuals`
 - `POST /find-stock-assets`
 
-Research request example:
+Research request:
 
 ```json
-{
-  "limit": 6,
-  "days_back": 7
-}
+{"limit": 6, "days_back": 7}
 ```
 
 Omit `category` to research all seven categories. Human approval remains required.
