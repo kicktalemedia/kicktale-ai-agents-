@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import time
 from types import SimpleNamespace
 
 
@@ -29,10 +30,12 @@ class _ProviderClient:
         from openai import OpenAI
         self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
         self.groq_model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+        self.gemini_timeout = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "180"))
+        self.gemini_reasoning_effort = os.getenv("GEMINI_REASONING_EFFORT", "low").strip().lower()
         self.gemini = OpenAI(
             api_key=gemini_key,
             base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-            timeout=120.0,
+            timeout=self.gemini_timeout,
             max_retries=1,
         ) if gemini_key else None
         if groq_key:
@@ -49,6 +52,9 @@ class _ProviderClient:
         if self.gemini:
             gemini_request = dict(request)
             gemini_request["model"] = self.gemini_model
+            if self.gemini_reasoning_effort in {"minimal", "low", "medium", "high"}:
+                gemini_request.setdefault("reasoning_effort", self.gemini_reasoning_effort)
+            started_at = time.monotonic()
             try:
                 endpoint = self.gemini.chat.completions
                 if raw:
@@ -56,9 +62,15 @@ class _ProviderClient:
                 return endpoint.create(**gemini_request)
             except Exception as error:
                 last_error = error
+                elapsed = round(time.monotonic() - started_at, 2)
+                status_code = getattr(error, "status_code", None)
+                request_id = getattr(error, "request_id", None)
+                message = str(error).replace("\n", " ")[:500]
                 print(
                     "Gemini request failed; trying configured Groq fallback. "
-                    f"Error type: {type(error).__name__}"
+                    f"model={self.gemini_model} elapsed_seconds={elapsed} "
+                    f"error_type={type(error).__name__} status_code={status_code} "
+                    f"request_id={request_id} message={message}"
                 )
         if self.groq:
             groq_request = dict(request)
@@ -72,6 +84,52 @@ class _ProviderClient:
         raise RuntimeError(
             "No AI provider is configured. Set GEMINI_API_KEY or GROQ_API_KEY."
         )
+
+
+def test_gemini_connection():
+    """Make a small direct Gemini request without invoking the Groq fallback."""
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        return {
+            "status": "not_configured",
+            "message": "GEMINI_API_KEY is not configured on the backend.",
+        }
+
+    from openai import OpenAI
+    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+    timeout = float(os.getenv("GEMINI_TEST_TIMEOUT_SECONDS", "30"))
+    client = OpenAI(
+        api_key=api_key,
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+        timeout=timeout,
+        max_retries=0,
+    )
+    started_at = time.monotonic()
+    try:
+        response = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": "Reply with exactly: OK"}],
+            max_tokens=16,
+            temperature=0,
+        )
+        return {
+            "status": "ok",
+            "provider": "Gemini",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "response": (response.choices[0].message.content or "").strip()[:80],
+        }
+    except Exception as error:
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "error_type": type(error).__name__,
+            "status_code": getattr(error, "status_code", None),
+            "request_id": getattr(error, "request_id", None),
+            "message": str(error).replace("\n", " ")[:500],
+        }
 
 
 def get_groq_client():
