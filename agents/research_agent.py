@@ -24,7 +24,7 @@ from agents.story_verification import verify_story_candidate
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "10.2.0"
+APP_VERSION = "10.3.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
