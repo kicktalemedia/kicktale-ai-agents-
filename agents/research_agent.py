@@ -698,18 +698,29 @@ def _candidate_trigrams(candidate):
 
 
 def _same_story_candidate(left, right):
-    lt = normalize_text(left.get("topic", "") + " " + left.get("suggested_title", ""))
-    rt = normalize_text(right.get("topic", "") + " " + right.get("suggested_title", ""))
-    if lt and rt and SequenceMatcher(None, lt, rt).ratio() >= 0.68:
+    left_tokens = _candidate_tokens(left)
+    right_tokens = _candidate_tokens(right)
+    if not left_tokens or not right_tokens:
+        return False
+
+    # Compare only meaningful topic terms; generic news phrasing must not
+    # make unrelated stories look similar.
+    lt = " ".join(word for word in normalize_text(
+        left.get("topic", "") + " " + left.get("suggested_title", "")
+    ).split() if word in left_tokens)
+    rt = " ".join(word for word in normalize_text(
+        right.get("topic", "") + " " + right.get("suggested_title", "")
+    ).split() if word in right_tokens)
+    if lt and rt and SequenceMatcher(None, lt, rt).ratio() >= 0.72:
         return True
-    # A shared three-word entity phrase (e.g. "all white panda") can identify
-    # the same event even when publishers use substantially different headlines.
+
+    # Require a shared three-word phrase after generic terms are removed.
     if _candidate_trigrams(left).intersection(_candidate_trigrams(right)):
         return True
-    ls, rs = _candidate_tokens(left), _candidate_tokens(right)
-    shared = ls.intersection(rs)
-    smaller = min(len(ls), len(rs))
-    return smaller >= 3 and len(shared) >= 3 and len(shared) / smaller >= 0.40
+
+    shared = left_tokens.intersection(right_tokens)
+    smaller = min(len(left_tokens), len(right_tokens))
+    return smaller >= 3 and len(shared) >= 3 and len(shared) / smaller >= 0.50
 
 
 def remove_duplicate_candidates(candidates):
