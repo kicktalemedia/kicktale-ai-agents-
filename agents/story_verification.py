@@ -172,6 +172,8 @@ Return JSON only:
 {{
  "claim_results":[{{"claim":"...","classification":"CORROBORATED|REPORTED|UNVERIFIED",
  "supporting_urls":["..."],"explanation":"..."}}],
+ "evidence_facts":[{{"fact":"specific factual detail","verbatim_quote":"exact quote copied from one article",
+ "supporting_urls":["exact supplied URL"],"classification":"CORROBORATED|REPORTED"}}],
  "original_event_date":"YYYY-MM-DD or null",
  "event_date_quote":"verbatim quote or empty",
  "event_date_source_url":"exact URL or empty",
@@ -237,6 +239,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "primary_sources": [],
             "sources": [],
             "claim_results": [],
+            "evidence_facts": [],
             "original_event_date": None,
             "event_date_quote": "",
             "event_date_source_url": "",
@@ -271,6 +274,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "primary_sources": [s["domain"] for s in inspected if s["primary_source"]],
             "sources": [{k: s[k] for k in ("title", "url", "domain", "primary_source")} for s in inspected],
             "claim_results": [],
+            "evidence_facts": [],
             "original_event_date": None,
             "event_date_quote": "",
             "event_date_source_url": "",
@@ -296,6 +300,32 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "classification": classification,
             "supporting_urls": urls,
             "explanation": _clean(result.get("explanation")),
+        })
+
+    evidence_facts = []
+    for item in report.get("evidence_facts", []):
+        if not isinstance(item, dict):
+            continue
+        quote = _clean(item.get("verbatim_quote"))
+        urls = [url for url in item.get("supporting_urls", []) if url in allowed_urls]
+        matching_sources = [
+            source for source in inspected
+            if source["url"] in urls and quote and quote in source["text"]
+        ]
+        if not quote or len(quote.split()) < 4 or not matching_sources:
+            continue
+        domains = {source["domain"] for source in matching_sources}
+        has_primary = any(source["primary_source"] for source in matching_sources)
+        classification = str(item.get("classification", "REPORTED")).upper()
+        if classification == "CORROBORATED" and not (len(domains) >= 2 and has_primary):
+            classification = "REPORTED"
+        if classification not in {"CORROBORATED", "REPORTED"}:
+            classification = "REPORTED"
+        evidence_facts.append({
+            "fact": _clean(item.get("fact")),
+            "verbatim_quote": quote,
+            "supporting_urls": [source["url"] for source in matching_sources],
+            "classification": classification,
         })
 
     event_date = report.get("original_event_date")
@@ -326,6 +356,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
         "primary_sources": sorted(primary_domains),
         "sources": [{k: s[k] for k in ("title", "url", "domain", "primary_source")} for s in inspected],
         "claim_results": verified_claims,
+        "evidence_facts": evidence_facts[:10],
         "original_event_date": event_date,
         "event_date_quote": quote if valid_date else "",
         "event_date_source_url": date_url if valid_date else "",
