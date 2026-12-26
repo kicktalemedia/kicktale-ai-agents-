@@ -2,12 +2,13 @@ import os
 import re
 import html
 import json
+import math
 import time
 import calendar
 import socket
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 
@@ -20,7 +21,7 @@ from pydantic import BaseModel, Field
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "9.9.1"
+APP_VERSION = "10.0.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -36,6 +37,8 @@ MAX_CANDIDATES_PER_CATEGORY = 2
 REQUEST_DELAY_SECONDS = 1
 MAX_RATE_LIMIT_RETRIES = 3
 URL_RESOLVE_TIMEOUT = 5
+YOUTUBE_RESEARCH_MAX_CANDIDATES = 6
+YOUTUBE_LOOKBACK_DAYS = 30
 
 PROMOTION_TERMS = [
     "movie trailer", "film trailer", "official trailer",
@@ -166,7 +169,6 @@ class ResearchRequest(BaseModel):
     niche: str | None = None
     limit: int = Field(default=6, ge=3, le=12)
     days_back: int = Field(default=7, ge=1, le=30)
-    trend_geo: str = Field(default="", max_length=2)
 
 
 def clean_text(value):
@@ -826,102 +828,171 @@ def resolve_candidate_sources(candidates):
                 article["source_domain"] = domain
 
 
-def get_google_trends_data(candidates, geo=""):
+def _youtube_api_get(endpoint, params, api_key):
+    """Call a YouTube Data API v3 endpoint without exposing the API key in logs."""
+    query = dict(params)
+    query["key"] = api_key
+    url = f"https://www.googleapis.com/youtube/v3/{endpoint}?{urlencode(query)}"
+    request = Request(url, headers={"User-Agent": "KICKTALEResearch/10.0"})
+    with urlopen(request, timeout=12) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def get_youtube_demand_data(candidates):
+    """Measure recent YouTube video coverage and views; never treat it as search volume."""
+    api_key = os.getenv("YOUTUBE_API_KEY", "").strip()
     results = {}
     diagnostics = {
-        "attempted_keywords": 0,
-        "successful_keywords": 0,
-        "empty_responses": 0,
-        "failed_keywords": 0,
+        "attempted_topics": 0,
+        "successful_topics": 0,
+        "empty_results": 0,
+        "failed_topics": 0,
+        "sample_limit": YOUTUBE_RESEARCH_MAX_CANDIDATES,
+        "lookback_days": YOUTUBE_LOOKBACK_DAYS,
         "errors": []
     }
-    try:
-        from pytrends.request import TrendReq
-    except ImportError:
+    if not api_key:
         return {
             "available": False,
-            "status": "provider_dependency_missing",
+            "status": "api_key_not_configured",
+            "provider": "YouTube Data API v3",
             "diagnostics": diagnostics,
-            "results": results
+            "results": results,
+            "note": "Set YOUTUBE_API_KEY in the hosting environment to enable YouTube demand research."
         }
 
-    try:
-        pytrends = TrendReq(hl="en-US", tz=0, timeout=(10, 25), retries=1, backoff_factor=0.2)
-        for candidate in candidates:
-            keyword = clean_text(candidate.get("trend_keyword", ""))[:80]
-            if not keyword:
-                keyword = clean_text(candidate.get("topic", ""))[:80]
-            if not keyword:
-                continue
-            diagnostics["attempted_keywords"] += 1
-            try:
-                pytrends.build_payload(kw_list=[keyword, "news"], timeframe="now 7-d", geo=geo)
-                frame = pytrends.interest_over_time()
-                if frame is None or frame.empty or keyword not in frame.columns or "news" not in frame.columns:
-                    diagnostics["empty_responses"] += 1
-                    continue
-                if "isPartial" in frame.columns:
-                    frame = frame.drop(columns=["isPartial"])
-                midpoint = max(1, len(frame.index) // 2)
-                earlier, recent = frame.iloc[:midpoint], frame.iloc[midpoint:]
-                if recent.empty:
-                    recent = frame.tail(1)
-                keyword_recent = float(recent[keyword].mean())
-                anchor_recent = float(recent["news"].mean())
-                keyword_earlier = float(earlier[keyword].mean()) if not earlier.empty else 0
-                anchor_earlier = float(earlier["news"].mean()) if not earlier.empty else 0
-                if anchor_recent <= 0:
-                    diagnostics["empty_responses"] += 1
-                    continue
-                relative_interest = min(100, max(0, keyword_recent / anchor_recent * 100))
-                momentum = None
-                if anchor_earlier > 0:
-                    old_ratio = keyword_earlier / anchor_earlier
-                    new_ratio = keyword_recent / anchor_recent
-                    if old_ratio > 0:
-                        momentum = (new_ratio - old_ratio) / old_ratio * 100
-                key = candidate["category"] + ":" + candidate["topic"]
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=YOUTUBE_LOOKBACK_DAYS))
+    published_after = cutoff.isoformat(timespec="seconds").replace("+00:00", "Z")
+    # Keep API quota predictable: only research the strongest editorial candidates per run.
+    selected = sorted(
+        candidates,
+        key=lambda item: float(item.get("editorial_potential_score", 0) or 0),
+        reverse=True
+    )[:YOUTUBE_RESEARCH_MAX_CANDIDATES]
+
+    for candidate in selected:
+        keyword = clean_text(candidate.get("trend_keyword") or candidate.get("topic", ""))[:90]
+        if not keyword:
+            continue
+        diagnostics["attempted_topics"] += 1
+        key = candidate["category"] + ":" + candidate["topic"]
+        try:
+            search_data = _youtube_api_get("search", {
+                "part": "snippet",
+                "q": keyword,
+                "type": "video",
+                "order": "viewCount",
+                "publishedAfter": published_after,
+                "maxResults": 10,
+                "safeSearch": "moderate"
+            }, api_key)
+            video_ids = [
+                item.get("id", {}).get("videoId")
+                for item in search_data.get("items", [])
+                if item.get("id", {}).get("videoId")
+            ]
+            if not video_ids:
+                diagnostics["empty_results"] += 1
                 results[key] = {
                     "available": True,
                     "keyword": keyword,
-                    "relative_interest_index": round(relative_interest, 2),
-                    "momentum_percent": round(momentum, 2) if momentum is not None else None,
-                    "comparison_anchor": "news",
-                    "geo": geo or "Worldwide",
-                    "timeframe": "now 7-d"
+                    "sampled_video_count": 0,
+                    "videos": [],
+                    "demand_score": 0,
+                    "status": "no_recent_matching_videos",
+                    "lookback_days": YOUTUBE_LOOKBACK_DAYS
                 }
-                diagnostics["successful_keywords"] += 1
-            except Exception as error:
-                diagnostics["failed_keywords"] += 1
-                if len(diagnostics["errors"]) < 3:
-                    diagnostics["errors"].append(str(error)[:180])
-                print(f"Trend lookup failed for {keyword}: {error}")
+                diagnostics["successful_topics"] += 1
+                continue
 
-        if diagnostics["successful_keywords"]:
-            status = "available" if not diagnostics["failed_keywords"] else "partial_data"
-        elif diagnostics["failed_keywords"]:
-            status = "provider_request_failed"
-        elif diagnostics["attempted_keywords"] and diagnostics["empty_responses"] == diagnostics["attempted_keywords"]:
-            status = "no_search_interest_data"
-        else:
-            status = "no_usable_data"
-        return {
-            "available": bool(results),
-            "status": status,
-            "diagnostics": diagnostics,
-            "results": results
-        }
-    except Exception as error:
-        diagnostics["errors"].append(str(error)[:180])
-        return {
-            "available": False,
-            "status": "provider_unavailable_or_rate_limited",
-            "diagnostics": diagnostics,
-            "results": results
-        }
+            video_data = _youtube_api_get("videos", {
+                "part": "snippet,statistics",
+                "id": ",".join(video_ids),
+                "maxResults": 10
+            }, api_key)
+            videos = []
+            views_per_day = []
+            for item in video_data.get("items", []):
+                snippet = item.get("snippet", {})
+                stats = item.get("statistics", {})
+                try:
+                    views = int(stats.get("viewCount", 0))
+                except (TypeError, ValueError):
+                    views = 0
+                published_text = snippet.get("publishedAt")
+                age_days = None
+                daily_proxy = None
+                if published_text:
+                    try:
+                        published = datetime.fromisoformat(published_text.replace("Z", "+00:00"))
+                        age_days = max(1 / 24, (datetime.now(timezone.utc) - published).total_seconds() / 86400)
+                        daily_proxy = views / age_days
+                        views_per_day.append(daily_proxy)
+                    except (TypeError, ValueError):
+                        pass
+                videos.append({
+                    "video_id": item.get("id"),
+                    "title": clean_text(snippet.get("title", "")),
+                    "channel_title": clean_text(snippet.get("channelTitle", "")),
+                    "published_at": published_text,
+                    "view_count": views,
+                    "age_days": round(age_days, 2) if age_days is not None else None,
+                    "views_per_day_proxy": round(daily_proxy, 1) if daily_proxy is not None else None,
+                    "url": f"https://www.youtube.com/watch?v={item.get('id')}"
+                })
+
+            videos.sort(key=lambda item: item["view_count"], reverse=True)
+            avg_daily = sum(views_per_day) / len(views_per_day) if views_per_day else 0
+            # Log scaling avoids one viral outlier dominating the entire score.
+            demand_score = min(100, max(0, (math.log10(avg_daily + 1) / 5) * 100))
+            results[key] = {
+                "available": True,
+                "keyword": keyword,
+                "sampled_video_count": len(videos),
+                "average_views_per_day_proxy": round(avg_daily, 1),
+                "top_video_views": max((video["view_count"] for video in videos), default=0),
+                "demand_score": round(demand_score, 2),
+                "videos": videos[:5],
+                "status": "measured_recent_video_performance",
+                "lookback_days": YOUTUBE_LOOKBACK_DAYS,
+                "measurement_note": (
+                    "Views divided by video age is a rough lifetime daily-average proxy, "
+                    "not real-time view velocity, YouTube search volume, or a prediction."
+                )
+            }
+            diagnostics["successful_topics"] += 1
+        except Exception as error:
+            diagnostics["failed_topics"] += 1
+            if len(diagnostics["errors"]) < 3:
+                diagnostics["errors"].append("YouTube API request failed; check API key, quota and API enablement.")
+            print(f"YouTube research failed for {keyword}: {type(error).__name__}")
+
+    has_video_samples = any(
+        value.get("available") and value.get("sampled_video_count", 0) > 0
+        for value in results.values()
+    )
+    if has_video_samples:
+        status = "available" if not diagnostics["failed_topics"] else "partial_data"
+    elif diagnostics["failed_topics"]:
+        status = "provider_request_failed"
+    elif diagnostics["empty_results"]:
+        status = "no_recent_matching_videos"
+    else:
+        status = "no_usable_data"
+    return {
+        "available": has_video_samples,
+        "status": status,
+        "provider": "YouTube Data API v3",
+        "diagnostics": diagnostics,
+        "results": results,
+        "note": (
+            "This measures recent public video performance for sampled search results. "
+            "It does not expose YouTube keyword search volume or guarantee future views."
+        )
+    }
 
 
-def calculate_candidate_metrics(candidate, trends):
+def calculate_candidate_metrics(candidate, youtube_data):
     related_articles = candidate.pop("_related_articles", [])
     domains = {
         a.get("source_domain") for a in related_articles
@@ -980,25 +1051,20 @@ def calculate_candidate_metrics(candidate, trends):
             original_event_date = None
 
     editorial_score = float(candidate.get("editorial_potential_score", 50))
-    trend_key = candidate["category"] + ":" + candidate["topic"]
-    trend = trends.get("results", {}).get(trend_key)
-
-    if trend and trend.get("available"):
-        interest = float(trend["relative_interest_index"])
-        momentum = trend.get("momentum_percent")
-        momentum_score = 50 if momentum is None else max(0, min(100, 50 + float(momentum) * 0.5))
+    youtube_key = candidate["category"] + ":" + candidate["topic"]
+    youtube = youtube_data.get("results", {}).get(youtube_key)
+    if youtube and youtube.get("available") and youtube.get("sampled_video_count", 0) > 0:
+        youtube_score = float(youtube.get("demand_score", 0))
         score = (
-            interest * 0.30 + momentum_score * 0.20
-            + coverage_score * 0.20 + diversity_score * 0.10
-            + publication_freshness * 0.10 + editorial_score * 0.10
+            youtube_score * 0.45 + coverage_score * 0.20
+            + diversity_score * 0.10 + publication_freshness * 0.10
+            + editorial_score * 0.15
         )
-        scoring_method = "trend_data_available"
+        scoring_method = "youtube_recent_video_performance_primary"
     else:
-        score = (
-            coverage_score * 0.25 + diversity_score * 0.15
-            + publication_freshness * 0.20 + editorial_score * 0.40
-        )
-        scoring_method = "editorial_and_news_signals_only"
+        youtube_score = None
+        score = 0
+        scoring_method = "youtube_demand_unavailable_or_not_sampled"
 
     candidate["metrics"] = {
         "news_coverage_count": coverage_count,
@@ -1019,7 +1085,8 @@ def calculate_candidate_metrics(candidate, trends):
         "news_coverage_score": round(coverage_score, 2),
         "source_diversity_score": round(diversity_score, 2),
         "editorial_potential_score": round(editorial_score, 2),
-        "google_trends": trend or {"available": False, "status": "No trend data for this candidate"},
+        "youtube_demand": youtube or {"available": False, "status": "No YouTube sample for this candidate"},
+        "youtube_demand_score": round(youtube_score, 2) if youtube_score is not None else None,
         "scoring_method": scoring_method,
         "research_opportunity_score": round(max(0, min(100, score)), 2)
     }
@@ -1055,8 +1122,8 @@ def calculate_candidate_metrics(candidate, trends):
     return candidate
 
 
-def rank_candidates(candidates, trends):
-    ranked = [calculate_candidate_metrics(candidate, trends) for candidate in candidates]
+def rank_candidates(candidates, youtube_data):
+    ranked = [calculate_candidate_metrics(candidate, youtube_data) for candidate in candidates]
     ranked.sort(key=lambda item: item["metrics"]["research_opportunity_score"], reverse=True)
     for index, candidate in enumerate(ranked, start=1):
         candidate["rank"] = index
@@ -1082,6 +1149,9 @@ def assess_winner(winner, candidate_count):
         reasons.append("The underlying event is older than 30 days; it may be evergreen, not a fresh-news selection.")
     if metrics.get("original_event_freshness") == "unknown":
         reasons.append("Original event date is unknown; recency must be checked independently.")
+    youtube = metrics.get("youtube_demand", {})
+    if not youtube.get("available") or youtube.get("sampled_video_count", 0) < 1:
+        reasons.append("YouTube demand evidence is unavailable; configure the YouTube Data API key or retry research.")
 
     sufficient = len(reasons) == 0
     confidence = "Low" if not sufficient else (
@@ -1121,7 +1191,7 @@ def research_trends(request: ResearchRequest):
         if not candidates:
             return {
                 "brand": BRAND,
-                "agent": "Universal Trend Discovery and Story Selection Agent",
+                "agent": "YouTube-First Story Discovery and Selection Agent",
                 "version": APP_VERSION,
                 "status": "RESEARCH_INSUFFICIENT",
                 "research_period_days": request.days_back,
@@ -1139,8 +1209,8 @@ def research_trends(request: ResearchRequest):
             }
 
         resolve_candidate_sources(candidates)
-        trends = get_google_trends_data(candidates, request.trend_geo.upper())
-        ranked_candidates = rank_candidates(candidates, trends)
+        youtube_data = get_youtube_demand_data(candidates)
+        ranked_candidates = rank_candidates(candidates, youtube_data)
         winner = ranked_candidates[0]
         assessment = assess_winner(winner, len(ranked_candidates))
 
@@ -1172,31 +1242,30 @@ def research_trends(request: ResearchRequest):
             "category_article_counts": category_counts,
             "articles_found": len(articles),
             "ai_analysis_strategy": (
-                "Stricter title-led relevance, expanded entertainment-promotion and retrospective "
-                "filters, six-article category analysis, cross-category duplicate clustering with "
-                "category-fit preservation, sequential AI analysis, rate-limit backoff, corrected "
-                "Google News hostname detection, honest publisher-link quality, exact-date validation, "
-                "separate publication and original-event freshness, and strict quality gates."
+                "YouTube-first demand research using recent public video performance, six-topic API quota cap, "
+                "strictly labelled lifetime daily-average proxies, title-led news relevance, "
+                "cross-category duplicate clustering, sequential AI analysis, rate-limit backoff, "
+                "publisher-link quality checks, exact-date validation, separate publication and "
+                "original-event freshness, and strict quality gates."
             ),
             "story_candidates_found": len(ranked_candidates),
             "minimum_candidates_required": MIN_STORY_CANDIDATES,
             "trend_research": {
-                "provider": "Google Trends",
-                "available": trends["available"],
-                "status": trends["status"],
-                "geography": request.trend_geo.upper() or "Worldwide",
-                "note": (
-                    "Google Trends measures relative search interest. It does not measure "
-                    "YouTube views, social engagement or guaranteed virality."
-                )
+                "provider": "YouTube Data API v3",
+                "available": youtube_data["available"],
+                "status": youtube_data["status"],
+                "lookback_days": YOUTUBE_LOOKBACK_DAYS,
+                "note": youtube_data["note"],
+                "diagnostics": youtube_data["diagnostics"]
             },
             "selected_category": selected_category,
             "selected_category_name": CATEGORIES[selected_category]["name"] if selected_category else None,
             "selected_story": selected_story,
             "research_quality_assessment": assessment,
             "selection_explanation": (
-                "Candidates are compared using available search interest, coverage, "
-                "publisher diversity, article publication freshness and editorial potential. "
+                "Candidates are compared primarily using sampled recent YouTube video performance, "
+                "then news coverage, publisher diversity, article publication freshness "
+                "and editorial potential. "
                 "Original-event freshness is reported separately and is never inferred from "
                 "the article publication date. Independent fact verification is not performed "
                 "by this agent."

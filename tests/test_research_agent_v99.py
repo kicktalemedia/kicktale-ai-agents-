@@ -85,26 +85,57 @@ class ResearchAgentV99Tests(unittest.TestCase):
         self.assertEqual(result["source_corroboration_status"], "single_source_only")
         self.assertEqual(result["primary_or_institutional_domains"], ["alexandercountync.gov"])
 
-    def test_trends_report_empty_data_separately_from_request_failure(self):
+    def test_youtube_research_reports_missing_api_key_without_fabricating_metrics(self):
         from unittest.mock import patch
 
-        class EmptyFrame:
-            empty = True
+        candidate = {
+            "category": "HISTORY",
+            "topic": "Ancient tomb discovery",
+            "editorial_potential_score": 80,
+        }
+        with patch.dict("os.environ", {}, clear=True):
+            result = research.get_youtube_demand_data([candidate])
 
-        class EmptyTrendClient:
-            def __init__(self, **kwargs):
-                pass
-            def build_payload(self, **kwargs):
-                pass
-            def interest_over_time(self):
-                return EmptyFrame()
-
-        candidate = {"category": "HISTORY", "topic": "Ancient tomb discovery"}
-        with patch("pytrends.request.TrendReq", EmptyTrendClient):
-            result = research.get_google_trends_data([candidate], "NP")
         self.assertFalse(result["available"])
-        self.assertEqual(result["status"], "no_search_interest_data")
-        self.assertEqual(result["diagnostics"]["attempted_keywords"], 1)
+        self.assertEqual(result["status"], "api_key_not_configured")
+        self.assertEqual(result["results"], {})
+
+    def test_youtube_research_collects_recent_public_video_statistics(self):
+        from unittest.mock import patch
+        from datetime import timedelta
+
+        candidate = {
+            "category": "HISTORY",
+            "topic": "Ancient tomb discovery",
+            "trend_keyword": "ancient tomb discovery",
+            "editorial_potential_score": 90,
+        }
+        published = (research.datetime.now(research.timezone.utc) - timedelta(days=2))
+        published_text = published.isoformat().replace("+00:00", "Z")
+
+        def fake_api(endpoint, params, api_key):
+            if endpoint == "search":
+                return {"items": [{"id": {"videoId": "video123"}}]}
+            return {"items": [{
+                "id": "video123",
+                "snippet": {
+                    "title": "Ancient tomb discovery explained",
+                    "channelTitle": "History Channel",
+                    "publishedAt": published_text,
+                },
+                "statistics": {"viewCount": "12000"},
+            }]}
+
+        with patch.dict("os.environ", {"YOUTUBE_API_KEY": "test-key"}):
+            with patch("agents.research_agent._youtube_api_get", side_effect=fake_api):
+                result = research.get_youtube_demand_data([candidate])
+
+        key = "HISTORY:Ancient tomb discovery"
+        self.assertTrue(result["available"])
+        self.assertEqual(result["status"], "available")
+        self.assertEqual(result["results"][key]["sampled_video_count"], 1)
+        self.assertEqual(result["results"][key]["videos"][0]["view_count"], 12000)
+        self.assertGreater(result["results"][key]["demand_score"], 0)
 
     def test_category_discovery_queries_cover_underrepresented_story_types(self):
         history = research.CATEGORY_RULES["HISTORY"]["queries"]
