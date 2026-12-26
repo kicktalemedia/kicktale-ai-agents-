@@ -24,7 +24,7 @@ from agents.story_verification import verify_story_candidate
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "10.4.0"
+APP_VERSION = "10.5.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -1371,19 +1371,34 @@ def calculate_candidate_metrics(candidate, youtube_data):
     editorial_score = float(candidate.get("editorial_potential_score", 50))
     youtube_key = candidate["category"] + ":" + candidate["topic"]
     youtube = youtube_data.get("results", {}).get(youtube_key)
-    if (youtube and youtube.get("available")
-            and youtube.get("sampled_video_count", 0) >= MIN_RELEVANT_YOUTUBE_VIDEOS):
-        youtube_score = float(youtube.get("demand_score", 0))
-        score = (
-            youtube_score * 0.45 + coverage_score * 0.20
-            + diversity_score * 0.10 + publication_freshness * 0.10
-            + editorial_score * 0.15
+    youtube_score = (
+        float(youtube.get("demand_score", 0))
+        if youtube and youtube.get("available") else None
+    )
+
+    # Research depth is reported as an eligibility/context measure, not a
+    # popularity score. Editorial potential alone determines story ranking.
+    research_depth_score = round(
+        min(100, (min(coverage_count, 4) / 4) * 50
+            + (min(source_count, 3) / 3) * 50),
+        2
+    )
+    research_eligibility_reasons = []
+    if coverage_count < MIN_WINNER_ARTICLES:
+        research_eligibility_reasons.append(
+            f"At least {MIN_WINNER_ARTICLES} relevant articles are required."
         )
-        scoring_method = "youtube_recent_video_performance_primary"
-    else:
-        youtube_score = None
-        score = 0
-        scoring_method = "youtube_demand_unavailable_or_not_sampled"
+    if source_count < MIN_WINNER_SOURCES:
+        research_eligibility_reasons.append(
+            f"At least {MIN_WINNER_SOURCES} identifiable publisher domains are required."
+        )
+    if candidate["evidence_quality"] == "Weak":
+        research_eligibility_reasons.append(
+            "AI assessed the available research evidence as weak."
+        )
+    research_eligible = not research_eligibility_reasons
+    score = editorial_score
+    scoring_method = "editorial_potential_only_after_research_eligibility"
 
     candidate["metrics"] = {
         "news_coverage_count": coverage_count,
@@ -1404,6 +1419,9 @@ def calculate_candidate_metrics(candidate, youtube_data):
         "news_coverage_score": round(coverage_score, 2),
         "source_diversity_score": round(diversity_score, 2),
         "editorial_potential_score": round(editorial_score, 2),
+        "research_depth_score": research_depth_score,
+        "research_eligible": research_eligible,
+        "research_eligibility_reasons": research_eligibility_reasons,
         "youtube_demand": youtube or {"available": False, "status": "No YouTube sample for this candidate"},
         "youtube_demand_score": round(youtube_score, 2) if youtube_score is not None else None,
         "audience_demand_score": round(youtube_score, 2) if youtube_score is not None else None,
@@ -1415,6 +1433,7 @@ def calculate_candidate_metrics(candidate, youtube_data):
         ),
         "independent_verification_status": candidate.get("independent_verification", {}).get("status", "not_attempted"),
         "scoring_method": scoring_method,
+        "story_selection_score": round(max(0, min(100, score)), 2),
         "research_opportunity_score": round(max(0, min(100, score)), 2)
     }
 
@@ -1451,7 +1470,15 @@ def calculate_candidate_metrics(candidate, youtube_data):
 
 def rank_candidates(candidates, youtube_data):
     ranked = [calculate_candidate_metrics(candidate, youtube_data) for candidate in candidates]
-    ranked.sort(key=lambda item: item["metrics"]["research_opportunity_score"], reverse=True)
+    # Research eligibility is a gate; among eligible stories, rank only by
+    # editorial/storytelling potential. YouTube metrics never affect ordering.
+    ranked.sort(
+        key=lambda item: (
+            item["metrics"]["research_eligible"],
+            item["metrics"]["story_selection_score"]
+        ),
+        reverse=True
+    )
     for index, candidate in enumerate(ranked, start=1):
         candidate["rank"] = index
     return ranked
@@ -1462,39 +1489,48 @@ def assess_winner(winner, candidate_count):
     source_count = metrics["distinct_source_domains"]
     coverage_count = metrics["news_coverage_count"]
     evidence = winner.get("evidence_quality", "Weak")
-    reasons = []
+    reasons = list(metrics.get("research_eligibility_reasons", []))
+    advisories = []
 
     if candidate_count < MIN_STORY_CANDIDATES:
-        reasons.append(f"Only {candidate_count} candidates found; at least {MIN_STORY_CANDIDATES} are required.")
-    if coverage_count < MIN_WINNER_ARTICLES:
-        reasons.append("Winner has insufficient supporting articles.")
-    if source_count < MIN_WINNER_SOURCES:
-        reasons.append("Winner does not have enough identifiable publisher domains.")
-    if evidence == "Weak":
-        reasons.append("AI assessed the available evidence as weak.")
-    if metrics.get("original_event_freshness") == "older":
-        reasons.append("The underlying event is older than 30 days; it may be evergreen, not a fresh-news selection.")
-    if metrics.get("original_event_freshness") == "unknown":
-        reasons.append("Original event date is unknown; recency must be checked independently.")
-    youtube = metrics.get("youtube_demand", {})
-    if not youtube.get("available") or youtube.get("sampled_video_count", 0) < MIN_RELEVANT_YOUTUBE_VIDEOS:
         reasons.append(
-            "Fewer than two relevant YouTube videos matched this story; demand evidence is insufficient."
+            f"Only {candidate_count} candidates found; at least {MIN_STORY_CANDIDATES} are required."
         )
-    if winner.get("publisher_link_quality") != "all_direct_publisher_links":
-        reasons.append("One or more original publisher links remain unresolved.")
+
+    if metrics.get("original_event_freshness") == "unknown":
+        advisories.append("Original event date is unknown and should be checked during human review.")
+    elif metrics.get("original_event_freshness") == "older":
+        advisories.append("The underlying event is older than 30 days; assess whether it has evergreen storytelling value.")
+
     verification = winner.get("independent_verification", {})
     if verification.get("status") != "corroborated":
-        reasons.append("Independent claim verification did not reach corroborated status.")
+        advisories.append(
+            "Automated independent verification did not reach corroborated status; manually inspect source links before production."
+        )
     if verification.get("event_date_status") != "explicitly_supported":
-        reasons.append("The original event date was not established from an exact source quote.")
+        advisories.append("The original event date was not independently established.")
+    if winner.get("publisher_link_quality") != "all_direct_publisher_links":
+        advisories.append("One or more original publisher links remain unresolved; manually open the source links.")
+    youtube = metrics.get("youtube_demand", {})
+    if not youtube.get("available") or youtube.get("sampled_video_count", 0) < MIN_RELEVANT_YOUTUBE_VIDEOS:
+        advisories.append("YouTube audience-demand data is unavailable or limited; it does not affect story selection.")
 
     sufficient = len(reasons) == 0
     confidence = "Low" if not sufficient else (
         "High" if source_count >= 3 and coverage_count >= 3 and evidence == "Strong"
         else "Moderate"
     )
-    return {"sufficient": sufficient, "confidence": confidence, "reasons": reasons}
+    return {
+        "sufficient": sufficient,
+        "confidence": confidence,
+        "reasons": reasons,
+        "advisories": advisories,
+        "selection_basis": (
+            "Among candidates meeting minimum research coverage and non-weak evidence, "
+            "the highest editorial/storytelling-potential score is selected. YouTube views, "
+            "popularity and engagement do not influence ranking."
+        )
+    }
 
 
 @router.post("/research-trends")
@@ -1579,13 +1615,10 @@ def research_trends(request: ResearchRequest):
             "category_article_counts": category_counts,
             "articles_found": len(articles),
             "ai_analysis_strategy": (
-                "YouTube-first demand research using recent public video performance, title-level video relevance "
-                "filtering, median demand scoring with a two-video minimum, six-topic API quota cap, "
-                "strictly labelled lifetime daily-average proxies, entity-specific video matching, "
-                "category false-positive filters, candidate-to-source event matching, cross-category "
-                "duplicate clustering, source-page inspection, independent publisher corroboration, "
-                "quote-validated event dates, separate demand/story/evidence scores, sequential AI "
-                "analysis, rate-limit backoff, and strict quality gates."
+                "Universal story discovery across seven categories, candidate-to-source matching, "
+                "cross-category duplicate clustering, research coverage and publisher diversity checks, "
+                "AI editorial/storytelling-potential evaluation, optional YouTube audience context, "
+                "and human review. YouTube views, popularity and engagement are excluded from story ranking."
             ),
             "story_candidates_found": len(ranked_candidates),
             "minimum_candidates_required": MIN_STORY_CANDIDATES,
@@ -1602,12 +1635,12 @@ def research_trends(request: ResearchRequest):
             "selected_story": selected_story,
             "research_quality_assessment": assessment,
             "selection_explanation": (
-                "Candidates receive separate story-potential, audience-demand and evidence-confidence "
-                "scores. Independent verification searches additional coverage, inspects accessible "
-                "publisher article text, and only accepts corroboration when at least two distinct "
-                "publisher domains include a primary/institutional source. Event dates are accepted "
-                "only when an exact date and supporting quote are found in inspected article text. "
-                "A corroborated result still requires human approval."
+                "The engine first checks research availability: at least two relevant articles, "
+                "two identifiable publisher domains, and evidence quality that is not Weak. It then "
+                "selects the eligible candidate with the highest AI editorial/storytelling-potential "
+                "score. YouTube views, popularity and engagement are retained only as optional context "
+                "and never affect ranking. Unknown event dates or incomplete automated verification "
+                "are shown as human-review advisories, not hidden or treated as confirmed."
             ),
             "ranked_candidates": ranked_candidates,
             "human_approval_required": True,
