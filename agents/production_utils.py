@@ -526,7 +526,7 @@ def word_count(text):
     return len(re.findall(r"\b[\w’'-]+\b", str(text or "")))
 
 
-def test_gemini_generation_smoke():
+def test_gemini_generation_smoke(model_override=None):
     """Send one tiny native generateContent request with a short diagnostic timeout."""
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
@@ -537,7 +537,7 @@ def test_gemini_generation_smoke():
             "message": "GEMINI_API_KEY is not configured on the backend.",
         }
 
-    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+    model = (model_override or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")).strip()
     timeout = float(os.getenv("GEMINI_SMOKE_TEST_TIMEOUT_SECONDS", "15"))
     endpoint = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
