@@ -5,6 +5,7 @@ from agents.research_agent import (
     extract_groq_rate_limit_headers,
     groq_rate_limit_wait_seconds,
     parse_groq_duration,
+    groq_token_budget_wait_seconds,
 )
 
 
@@ -48,6 +49,17 @@ class GroqRateLimitHeaderTests(unittest.TestCase):
 
     def test_uses_exponential_fallback_when_headers_are_missing(self):
         self.assertEqual(groq_rate_limit_wait_seconds({}, 40), 40)
+
+    def test_token_budget_gate_waits_only_when_estimate_exceeds_remaining(self):
+        headers = {
+            "x-ratelimit-remaining-tokens": "100",
+            "x-ratelimit-reset-tokens": "7.66s",
+        }
+        self.assertEqual(groq_token_budget_wait_seconds(headers, 100, 100), 7.66)
+        self.assertEqual(groq_token_budget_wait_seconds(headers, 100, 20), 0.0)
+
+    def test_token_budget_gate_ignores_missing_headers(self):
+        self.assertIsNone(groq_token_budget_wait_seconds({}, 100, 100))
 
 
 if __name__ == "__main__":
