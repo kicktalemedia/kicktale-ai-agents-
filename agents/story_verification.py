@@ -198,41 +198,57 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
     topic = _clean(candidate.get("topic") or candidate.get("trend_keyword"))
     claims = (candidate.get("supported_claims") or [])[:1]
     queries = [topic] + [_clean(claim) for claim in claims if _clean(claim)]
-    existing_domains = {
-        _domain(item.get("source_domain") or item.get("direct_url") or item.get("url", ""))
-        for item in candidate.get("_related_articles", [])
-        if item.get("source_domain") or item.get("direct_url") or item.get("url")
-    }
-    existing_domains.discard("")
-    existing_domains.discard("news.google.com")
-    existing_domains = {
-        domain for domain in existing_domains
-        if not domain.endswith("googleusercontent.com")
-        and not domain.endswith("gstatic.com")
-        and not domain.endswith("googleapis.com")
-    }
+    # Start with the exact articles that caused Research to select this candidate.
+    # Previously these domains were excluded, so the verifier could ignore the
+    # strongest source material and rely only on a fresh Google News search.
+    inspected = []
+    candidate_sources = candidate.get("_related_articles", []) or []
+    attempts = 0
+    for item in candidate_sources:
+        if attempts >= MAX_EVIDENCE_SOURCES or len(inspected) >= MAX_EVIDENCE_SOURCES:
+            break
+        original_url = _clean(item.get("direct_url") or item.get("url"))
+        if not original_url:
+            continue
+        attempts += 1
+        direct_url = original_url
+        original_host = (urlparse(original_url).hostname or "").lower()
+        if original_host == "news.google.com" or original_host.endswith(".news.google.com"):
+            resolved_url, _, resolved = resolver(original_url)
+            if not resolved or not resolved_url or "news.google.com" in resolved_url:
+                continue
+            direct_url = resolved_url
+        page = _safe_fetch(direct_url)
+        if not page:
+            continue
+        if not _topic_match(candidate, page["title"] + " " + page["text"][:1800]):
+            continue
+        if page["domain"] in {source["domain"] for source in inspected}:
+            continue
+        inspected.append({
+            **page,
+            "publisher": _clean(item.get("source") or item.get("publisher") or page["domain"]),
+            "primary_source": _primary_source(page["domain"]),
+        })
+
+    # Supplement original candidate articles with independent coverage. Keep
+    # a one-year window so historical discoveries are not silently discarded.
     found = {}
     for query in queries[:2]:
-        for item in _search_news(query):
+        for item in _search_news(query, days_back=365):
             found.setdefault(item["url"], item)
 
-    inspected = []
-    attempts = 0
     for item in found.values():
-        if attempts >= MAX_SEARCH_CANDIDATES or len(inspected) >= MAX_EVIDENCE_SOURCES:
+        if attempts >= MAX_SEARCH_CANDIDATES + MAX_EVIDENCE_SOURCES or len(inspected) >= MAX_EVIDENCE_SOURCES:
             break
         if not _topic_match(candidate, item["title"]):
             continue
         attempts += 1
         direct_url, _, resolved = resolver(item["url"])
-        # Never fetch a Google News wrapper as if it were the publisher article.
-        # Only inspect a verified direct publisher destination.
         if not resolved or not direct_url or "news.google.com" in direct_url:
             continue
         page = _safe_fetch(direct_url)
-        if not page or not _topic_match(candidate, page["title"] + " " + page["text"][:1200]):
-            continue
-        if page["domain"] in existing_domains:
+        if not page or not _topic_match(candidate, page["title"] + " " + page["text"][:1800]):
             continue
         if page["domain"] in {source["domain"] for source in inspected}:
             continue
