@@ -1,4 +1,7 @@
+import json
 import os
+import re
+import zipfile
 from io import BytesIO
 
 import requests
@@ -10,11 +13,12 @@ from pydantic import BaseModel, Field
 from agents.production_utils import create_json_completion, extract_json_object, get_groq_client, word_count
 
 router = APIRouter()
-APP_VERSION = "10.10.0"
+APP_VERSION = "10.11.0"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 ELEVENLABS_API_BASE = "https://api.elevenlabs.io/v1"
 ELEVENLABS_DEFAULT_MODEL = os.getenv("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2")
 ELEVENLABS_ALLOWED_FORMATS = {"mp3_44100_128", "mp3_44100_192", "pcm_44100"}
+DEFAULT_KICKTALE_VOICE_ID = "JBFqnCBsd6RMkjVDRZzb"
 
 
 class VoiceoverRequest(BaseModel):
@@ -137,11 +141,65 @@ class AudioGenerationRequest(BaseModel):
     use_speaker_boost: bool = True
 
 
+class ApprovedVoiceoverWorkflowRequest(BaseModel):
+    scripts: dict
+    human_approved: bool = False
+    voice_id: str = Field(default=DEFAULT_KICKTALE_VOICE_ID, min_length=1, max_length=100, pattern="^[A-Za-z0-9_-]+$")
+    model_id: str = Field(default=ELEVENLABS_DEFAULT_MODEL, max_length=100)
+    output_format: str = Field(default="mp3_44100_128")
+    stability: float = Field(default=0.45, ge=0, le=1)
+    similarity_boost: float = Field(default=0.75, ge=0, le=1)
+    style: float = Field(default=0.35, ge=0, le=1)
+    use_speaker_boost: bool = True
+
+
 def get_elevenlabs_api_key():
     api_key = os.getenv("ELEVENLABS_API_KEY")
     if not api_key:
         raise HTTPException(status_code=503, detail="ELEVENLABS_API_KEY is not configured.")
     return api_key
+
+
+def synthesize_audio(request, api_key):
+    if request.output_format not in ELEVENLABS_ALLOWED_FORMATS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported output_format. Choose one of: {', '.join(sorted(ELEVENLABS_ALLOWED_FORMATS))}.",
+        )
+    try:
+        response = requests.post(
+            f"{ELEVENLABS_API_BASE}/text-to-speech/{request.voice_id}",
+            params={"output_format": request.output_format},
+            headers={
+                "xi-api-key": api_key,
+                "Content-Type": "application/json",
+                "Accept": "audio/mpeg" if request.output_format.startswith("mp3") else "application/octet-stream",
+            },
+            json={
+                "text": request.narration,
+                "model_id": request.model_id,
+                "voice_settings": {
+                    "stability": request.stability,
+                    "similarity_boost": request.similarity_boost,
+                    "style": request.style,
+                    "use_speaker_boost": request.use_speaker_boost,
+                },
+            },
+            timeout=(10, 180),
+        )
+        if response.status_code == 401:
+            raise HTTPException(status_code=502, detail="ElevenLabs rejected the API key. Check ELEVENLABS_API_KEY and its Text to Speech permission.")
+        if response.status_code == 429:
+            raise HTTPException(status_code=429, detail="ElevenLabs rate or usage limit reached. Check your ElevenLabs plan and account usage.")
+        if response.status_code >= 400:
+            raise HTTPException(status_code=502, detail=f"ElevenLabs audio generation failed (HTTP {response.status_code}). Check voice ID, model access, and account credits.")
+        if not response.content:
+            raise HTTPException(status_code=502, detail="ElevenLabs returned an empty audio file.")
+        return response.content
+    except requests.Timeout:
+        raise HTTPException(status_code=504, detail="ElevenLabs audio generation timed out. Try a shorter narration.")
+    except requests.RequestException as error:
+        raise HTTPException(status_code=502, detail=f"ElevenLabs connection failed: {type(error).__name__}.")
 
 
 @router.get("/elevenlabs/voices")
@@ -181,54 +239,85 @@ def list_elevenlabs_voices():
 
 @router.post("/generate-voiceover")
 def generate_voiceover_audio(request: AudioGenerationRequest):
-    """Generate an MP3/PCM voiceover using the configured ElevenLabs account."""
+    """Generate a single MP3/PCM voiceover and return a downloadable audio stream."""
+    audio = synthesize_audio(request, get_elevenlabs_api_key())
+    media_type = "audio/mpeg" if request.output_format.startswith("mp3") else "application/octet-stream"
+    extension = "mp3" if request.output_format.startswith("mp3") else "pcm"
+    return StreamingResponse(
+        BytesIO(audio),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="kicktale-voiceover.{extension}"',
+            "X-Audio-Provider": "ElevenLabs",
+            "X-Audio-Voice-Id": request.voice_id,
+        },
+    )
+
+
+def extract_approved_script_narrations(scripts):
+    """Accept either the /write-script response or its nested scripts object."""
+    payload = scripts.get("scripts") if isinstance(scripts.get("scripts"), dict) else scripts
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=422, detail="scripts must contain shorts and long_form objects.")
+    narrations = {}
+    for key, filename in (("shorts", "shorts.mp3"), ("long_form", "long_form.mp3")):
+        item = payload.get(key)
+        narration = item.get("full_narration") if isinstance(item, dict) else None
+        if not isinstance(narration, str) or len(narration.strip()) < 30:
+            raise HTTPException(status_code=422, detail=f"Approved script is missing usable {key}.full_narration.")
+        if len(narration) > 10000:
+            raise HTTPException(status_code=422, detail=f"{key} narration exceeds ElevenLabs' 10,000-character per-request limit. Shorten it before generating audio.")
+        narrations[filename] = narration.strip()
+    return narrations
+
+
+@router.post("/generate-approved-voiceovers")
+def generate_approved_voiceovers(request: ApprovedVoiceoverWorkflowRequest):
+    """Generate Shorts and long-form audio together after explicit human approval."""
+    if not request.human_approved:
+        raise HTTPException(status_code=409, detail="Human approval is required. Review the scripts and set human_approved to true before generating audio.")
+    if not request.output_format.startswith("mp3"):
+        raise HTTPException(status_code=422, detail="The paired voiceover workflow currently packages MP3 audio only.")
+    narrations = extract_approved_script_narrations(request.scripts)
     api_key = get_elevenlabs_api_key()
-    if request.output_format not in ELEVENLABS_ALLOWED_FORMATS:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Unsupported output_format. Choose one of: {', '.join(sorted(ELEVENLABS_ALLOWED_FORMATS))}.",
+    generated = {}
+    for filename, narration in narrations.items():
+        audio_request = AudioGenerationRequest(
+            narration=narration,
+            voice_id=request.voice_id,
+            model_id=request.model_id,
+            output_format=request.output_format,
+            stability=request.stability,
+            similarity_boost=request.similarity_boost,
+            style=request.style,
+            use_speaker_boost=request.use_speaker_boost,
         )
-    try:
-        response = requests.post(
-            f"{ELEVENLABS_API_BASE}/text-to-speech/{request.voice_id}",
-            params={"output_format": request.output_format},
-            headers={
-                "xi-api-key": api_key,
-                "Content-Type": "application/json",
-                "Accept": "audio/mpeg" if request.output_format.startswith("mp3") else "application/octet-stream",
-            },
-            json={
-                "text": request.narration,
-                "model_id": request.model_id,
-                "voice_settings": {
-                    "stability": request.stability,
-                    "similarity_boost": request.similarity_boost,
-                    "style": request.style,
-                    "use_speaker_boost": request.use_speaker_boost,
-                },
-            },
-            timeout=(10, 180),
-        )
-        if response.status_code == 401:
-            raise HTTPException(status_code=502, detail="ElevenLabs rejected the API key. Check ELEVENLABS_API_KEY and its Text to Speech permission.")
-        if response.status_code == 429:
-            raise HTTPException(status_code=429, detail="ElevenLabs rate or usage limit reached. Check your ElevenLabs plan and account usage.")
-        if response.status_code >= 400:
-            raise HTTPException(status_code=502, detail=f"ElevenLabs audio generation failed (HTTP {response.status_code}). Check voice ID, model access, and account credits.")
-        if not response.content:
-            raise HTTPException(status_code=502, detail="ElevenLabs returned an empty audio file.")
-        media_type = "audio/mpeg" if request.output_format.startswith("mp3") else "application/octet-stream"
-        extension = "mp3" if request.output_format.startswith("mp3") else "pcm"
-        return StreamingResponse(
-            BytesIO(response.content),
-            media_type=media_type,
-            headers={
-                "Content-Disposition": f'attachment; filename="kicktale-voiceover.{extension}"',
-                "X-Audio-Provider": "ElevenLabs",
-                "X-Audio-Voice-Id": request.voice_id,
-            },
-        )
-    except requests.Timeout:
-        raise HTTPException(status_code=504, detail="ElevenLabs audio generation timed out. Try a shorter narration.")
-    except requests.RequestException as error:
-        raise HTTPException(status_code=502, detail=f"ElevenLabs connection failed: {type(error).__name__}.")
+        generated[filename] = synthesize_audio(audio_request, api_key)
+    manifest = {
+        "brand": "KICKTALE",
+        "agent": "Automated Voiceover Agent",
+        "version": APP_VERSION,
+        "provider": "ElevenLabs",
+        "voice_id": request.voice_id,
+        "model_id": request.model_id,
+        "output_format": request.output_format,
+        "files": [
+            {"filename": filename, "narration_characters": len(narrations[filename]), "generated": True}
+            for filename in generated
+        ],
+        "human_approved": True,
+        "human_review_required": True,
+        "publishing_authorized": False,
+        "storage_notice": "Audio is streamed in this ZIP response and is not retained in cloud storage.",
+    }
+    archive = BytesIO()
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+        for filename, audio in generated.items():
+            bundle.writestr(filename, audio)
+        bundle.writestr("manifest.json", json.dumps(manifest, indent=2))
+    archive.seek(0)
+    return StreamingResponse(
+        archive,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="kicktale-voiceovers.zip"'},
+    )
