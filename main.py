@@ -17,7 +17,7 @@ from agents.video_production_agent import router as video_production_router
 from agents.quality_control_agent import router as quality_control_router
 from agents.shorts_renderer_agent import router as shorts_renderer_router
 
-APP_VERSION = "11.7.0"
+APP_VERSION = "11.8.0"
 
 app = FastAPI(
     title="KICKTALE AI Agents",
@@ -94,6 +94,7 @@ def home():
             "gemini_generation_smoke_test": "/gemini-generation-smoke-test",
             "gemini_stream_generation_test": "/gemini-stream-generation-test",
             "gemini_hydrogen_generation_test": "/gemini-hydrogen-generation-test",
+            "gemini_flash_lite_generation_test": "/gemini-flash-lite-generation-test",
             "verification": "/verify-story",
             "story_selector": "/select-stories",
             "scriptwriter": "/write-script",
@@ -165,3 +166,9 @@ def gemini_stream_generation_test():
 def gemini_hydrogen_generation_test():
     """Test a tiny native generation request using Gemini 4 Hydrogen specifically."""
     return test_gemini_generation_smoke(model_override="gemini-4-hydrogen")
+
+
+@app.post("/gemini-flash-lite-generation-test")
+def gemini_flash_lite_generation_test():
+    """Test a tiny native generation request using Gemini 3.5 Flash-Lite."""
+    return test_gemini_generation_smoke(model_override="gemini-3.5-flash-lite")
