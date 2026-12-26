@@ -4,7 +4,8 @@ import re
 
 from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException
-from groq import BadRequestError, Groq, RateLimitError
+from groq import BadRequestError, RateLimitError
+from agents.production_utils import get_groq_client
 from pydantic import BaseModel, Field
 
 load_dotenv()
@@ -275,10 +276,7 @@ def create_script_completion(client, messages):
 
 @router.post("/write-script")
 def write_script(request: ScriptwriterRequest):
-    api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
-        raise HTTPException(status_code=500, detail="GROQ_API_KEY is not configured.")
-    client = Groq(api_key=api_key)
+    client = get_groq_client()
     try:
         messages = [
             {

@@ -15,7 +15,8 @@ import requests
 
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-from groq import Groq, RateLimitError
+from groq import RateLimitError
+from agents.production_utils import get_groq_client
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -560,15 +561,7 @@ Return one result for every submitted claim.
 
 
 def generate_verification_report(topic, claims, evidence_by_claim):
-    api_key = os.getenv("GROQ_API_KEY")
-
-    if not api_key:
-        raise HTTPException(
-            status_code=500,
-            detail="GROQ_API_KEY is not configured."
-        )
-
-    client = Groq(api_key=api_key)
+    client = get_groq_client()
 
     prompt = build_verification_prompt(
         topic,

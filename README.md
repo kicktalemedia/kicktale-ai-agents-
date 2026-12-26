@@ -57,13 +57,15 @@ The response is an MP4 attachment named kicktale-short.mp4. Response headers exp
 - POST /generate-approved-voiceovers — legacy paired Shorts/long-form audio ZIP workflow; not required by the Shorts renderer.
 - POST /plan-video-production — create an editing manifest; does not render.
 - POST /render-approved-short — render one approved Short to MP4 using FFmpeg.
-- POST /quality-check — deterministic checks with optional Groq editorial review.
+- POST /quality-check — deterministic checks with optional AI editorial review.
 
 ## Environment variables
 
-Required:
-- GROQ_API_KEY
-- GROQ_MODEL (default: openai/gpt-oss-120b)
+AI provider (at least one key is required):
+- GEMINI_API_KEY — primary provider when configured.
+- GEMINI_MODEL (default: gemini-3.8-flash).
+- GROQ_API_KEY — automatic fallback when Gemini is unavailable or a Gemini request fails.
+- GROQ_MODEL (default: openai/gpt-oss-120b), used for Groq fallback.
 - ELEVENLABS_API_KEY with Text to Speech access.
 - YOUTUBE_API_KEY for YouTube demand research.
 
