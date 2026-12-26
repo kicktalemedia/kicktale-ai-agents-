@@ -170,6 +170,92 @@ def _search_news(query, days_back=90):
     return results
 
 
+def _gemini_research_queries(candidate):
+    """Use Gemini without Search grounding to plan focused Tavily search queries."""
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+    fallback = []
+    for value in (candidate.get("suggested_title"), candidate.get("topic"), candidate.get("trend_keyword")):
+        value = _clean(value)
+        if value and value not in fallback:
+            fallback.append(value)
+    if not api_key:
+        return fallback[:2], {"provider": "Gemini query planner", "status": "not_configured", "model": model, "detail": "Using candidate headline and topic as search queries."}
+    prompt = f"""
+Create exactly two concise web-search queries for this specific story.
+One should prioritize primary sources (universities, museums, government,
+research papers, official organizations). The other should find reputable
+independent reporting. Do not answer the story or invent facts, dates, URLs or
+sources. Return JSON only: {{"queries":["query one","query two"]}}
+Topic: {_clean(candidate.get("topic") or candidate.get("trend_keyword"))}
+Headline: {_clean(candidate.get("suggested_title") or candidate.get("headline"))}
+Summary: {_clean(candidate.get("story_summary") or candidate.get("summary"))}
+Claims: {json.dumps((candidate.get("supported_claims") or candidate.get("claims_to_verify") or [])[:5], ensure_ascii=False)}
+"""
+    endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + quote(model, safe="") + ":generateContent"
+    request = Request(endpoint, data=json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"maxOutputTokens": 350}}).encode("utf-8"), headers={"Content-Type": "application/json", "x-goog-api-key": api_key}, method="POST")
+    try:
+        with urlopen(request, timeout=25) as response:
+            data = json.loads(response.read().decode("utf-8", errors="replace") or "{}")
+        candidates = data.get("candidates") or []
+        parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+        text = "\n".join(part.get("text", "") for part in parts if isinstance(part, dict)).strip()
+        text = text.strip(chr(96)).strip()
+        if text.lower().startswith("json"):
+            text = text[4:].strip()
+        start, end = text.find("{"), text.rfind("}")
+        parsed = json.loads(text[start:end + 1]) if start >= 0 and end > start else {}
+        queries = []
+        for value in parsed.get("queries", []):
+            query = _clean(value)
+            if query and query not in queries:
+                queries.append(query[:240])
+        if queries:
+            return queries[:2], {"provider": "Gemini query planner", "status": "ok", "model": model, "queries_generated": len(queries[:2]), "detail": "Gemini generated queries; Tavily performs the web search."}
+        raise ValueError("Gemini returned no usable search queries.")
+    except Exception as error:
+        return fallback[:2], {"provider": "Gemini query planner", "status": "fallback", "model": model, "error_type": type(error).__name__, "detail": _clean(str(error))[:250] or "Using candidate headline and topic."}
+
+
+def _search_tavily(query, max_results=8):
+    """Search the web with Tavily and request parsed source content."""
+    api_key = os.getenv("TAVILY_API_KEY", "").strip()
+    if not api_key:
+        return [], {"provider": "Tavily", "status": "not_configured", "results_found": 0, "detail": "TAVILY_API_KEY is not configured."}
+    try:
+        response = requests.post("https://api.tavily.com/search",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={"query": query, "search_depth": "basic", "topic": "general", "max_results": max_results, "include_answer": False, "include_raw_content": "markdown"},
+            timeout=(5, 35))
+        if response.status_code != 200:
+            try:
+                body = response.json()
+                detail = body.get("detail") or body.get("message") or ""
+            except Exception:
+                detail = response.text
+            return [], {"provider": "Tavily", "status": "request_failed", "http_status": response.status_code, "results_found": 0, "detail": _clean(detail)[:300] or f"Tavily returned HTTP {response.status_code}."}
+        data = response.json()
+        results = []
+        for item in data.get("results", []) or []:
+            if not isinstance(item, dict):
+                continue
+            url = _clean(item.get("url"))
+            parsed = urlparse(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                continue
+            domain = _domain(url)
+            results.append({"title": _clean(item.get("title")) or domain, "url": url, "direct_url": url,
+                "publisher": domain, "source": domain, "domain": domain, "source_domain": domain,
+                "tavily_content": _clean(item.get("raw_content") or ""), "source_origin": "tavily_search",
+                "search_score": item.get("score"), "published_date": item.get("published_date")})
+        return results, {"provider": "Tavily", "status": "results_found" if results else "no_results",
+            "results_found": len(results), "credits_used": (data.get("usage") or {}).get("credits"),
+            "detail": "Tavily returned ranked source URLs and parsed content where available."}
+    except Exception as error:
+        return [], {"provider": "Tavily", "status": "request_failed", "results_found": 0,
+            "error_type": type(error).__name__, "detail": _clean(str(error))[:300]}
+
+
 def _primary_source(domain):
     # This is a source-type hint, not proof that a claim is true.
     return (
@@ -271,26 +357,30 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
     source_attempts = []
     search_diagnostics = []
     rejection_counts = {}
+    tavily_queries, gemini_query_diagnostics = _gemini_research_queries(candidate)
+    tavily_results = {}
+    if os.getenv("TAVILY_API_KEY", "").strip():
+        for search_query in tavily_queries[:2]:
+            results, search_report = _search_tavily(search_query, max_results=8)
+            search_diagnostics.append({"provider": "Tavily", "query": search_query, "lookback_days": None, **search_report})
+            for result in results:
+                tavily_results.setdefault(result["url"], result)
 
-    def record(status, url="", publisher="", title="", domain="", stage="candidate_source", detail=""):
-        if status not in {"inspected"}:
+    def record(status, url="", publisher="", title="", domain="", stage="candidate_source", detail="", source_origin="research_feed", content_origin="publisher_fetch"):
+        if status not in {"inspected", "inspected_tavily_content"}:
             rejection_counts[status] = rejection_counts.get(status, 0) + 1
-        source_attempts.append({
-            "stage": stage,
-            "status": status,
-            "publisher": _clean(publisher),
-            "title": _clean(title),
-            "url": url,
-            "domain": domain,
-            "detail": detail,
-        })
+        source_attempts.append({"stage": stage, "status": status, "publisher": _clean(publisher),
+            "title": _clean(title), "url": url, "domain": domain, "detail": detail,
+            "source_origin": source_origin, "content_origin": content_origin})
 
     def diagnostics():
         return {
             "candidate_source_count": len(candidate_sources),
             "candidate_sources_attempted": sum(1 for item in source_attempts if item["stage"] == "candidate_source"),
             "search_queries": search_diagnostics,
-            "search_results_found": sum(item["results_found"] for item in search_diagnostics),
+            "gemini_query_planner": gemini_query_diagnostics,
+            "tavily_source_count": len(tavily_results),
+            "search_results_found": sum(item.get("results_found", 0) for item in search_diagnostics),
             "supplemental_sources_attempted": sum(1 for item in source_attempts if item["stage"] == "supplemental_search"),
             "sources_inspected": len(inspected),
             "rejection_counts": rejection_counts,
@@ -339,41 +429,51 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
         })
         record("inspected", url=page["url"], publisher=publisher or page["domain"], title=page["title"], domain=page["domain"])
 
-    # Search a one-year window for additional reporting, including older discoveries.
-    found = {}
-    for query in queries[:2]:
-        results = _search_news(query, days_back=365)
-        search_diagnostics.append({"query": query, "lookback_days": 365, "results_found": len(results)})
-        for item in results:
-            found.setdefault(item["url"], item)
+    # Tavily is the primary supplemental search provider. Google News RSS
+    # remains a fallback only when Tavily is unavailable or returns no results.
+    found = dict(tavily_results)
+    if not found:
+        for query in (queries[:2] or tavily_queries[:2]):
+            results = _search_news(query, days_back=365)
+            search_diagnostics.append({"provider": "Google News RSS fallback", "query": query, "lookback_days": 365, "results_found": len(results)})
+            for item in results:
+                found.setdefault(item["url"], item)
 
     for item in found.values():
         if attempts >= MAX_SEARCH_CANDIDATES + MAX_EVIDENCE_SOURCES or len(inspected) >= MAX_EVIDENCE_SOURCES:
             break
         if not _topic_match(candidate, item["title"]):
-            record("search_title_topic_mismatch", url=item["url"], publisher=item.get("publisher"), title=item["title"], stage="supplemental_search")
+            record("search_title_topic_mismatch", url=item["url"], publisher=item.get("publisher"), title=item["title"], stage="supplemental_search", source_origin=item.get("source_origin", "research_feed"))
             continue
         attempts += 1
-        direct_url, _, resolved = resolver(item["url"])
-        if not resolved or not direct_url or "news.google.com" in direct_url:
-            record("redirect_unresolved", url=item["url"], publisher=item.get("publisher"), title=item["title"], stage="supplemental_search")
-            continue
+        original_url = item["url"]
+        source_origin = item.get("source_origin", "research_feed")
+        direct_url = original_url
+        if _domain(original_url) == "news.google.com":
+            direct_url, _, resolved = resolver(original_url)
+            if not resolved or not direct_url or "news.google.com" in direct_url:
+                record("redirect_unresolved", url=original_url, publisher=item.get("publisher"), title=item["title"], stage="supplemental_search", source_origin=source_origin)
+                continue
         page, fetch_status = _safe_fetch_detailed(direct_url)
+        content_origin = "publisher_fetch"
         if not page:
-            record("fetch_failed_or_unreadable", url=direct_url, publisher=item.get("publisher"), title=item["title"], stage="supplemental_search", detail=fetch_status)
-            continue
+            extracted = item.get("tavily_content", "")
+            if source_origin == "tavily_search" and len(extracted) >= 300 and _is_public_host(_domain(direct_url)):
+                page = {"url": direct_url, "domain": _domain(direct_url), "title": _clean(item.get("title")), "text": extracted[:MAX_PAGE_TEXT]}
+                content_origin = "tavily_extracted_content"
+            else:
+                record("fetch_failed_or_unreadable", url=direct_url, publisher=item.get("publisher"), title=item["title"], stage="supplemental_search", detail=fetch_status, source_origin=source_origin)
+                continue
         if not _topic_match(candidate, page["title"] + " " + page["text"][:1800]):
-            record("article_topic_mismatch", url=page["url"], publisher=item.get("publisher"), title=page["title"], domain=page["domain"], stage="supplemental_search")
+            record("article_topic_mismatch", url=page["url"], publisher=item.get("publisher"), title=item["title"], domain=page["domain"], stage="supplemental_search", source_origin=source_origin, content_origin=content_origin)
             continue
         if page["domain"] in {source["domain"] for source in inspected}:
-            record("duplicate_publisher_domain", url=page["url"], publisher=item.get("publisher"), title=page["title"], domain=page["domain"], stage="supplemental_search")
+            record("duplicate_publisher_domain", url=page["url"], publisher=item.get("publisher"), title=item["title"], domain=page["domain"], stage="supplemental_search", source_origin=source_origin, content_origin=content_origin)
             continue
-        inspected.append({
-            **page,
-            "publisher": item["publisher"],
-            "primary_source": _primary_source(page["domain"]),
-        })
-        record("inspected", url=page["url"], publisher=item.get("publisher"), title=page["title"], domain=page["domain"], stage="supplemental_search")
+        inspected.append({**page, "publisher": item.get("publisher") or page["domain"], "primary_source": _primary_source(page["domain"]), "content_origin": content_origin})
+        record("inspected_tavily_content" if content_origin == "tavily_extracted_content" else "inspected",
+            url=page["url"], publisher=item.get("publisher"), title=page["title"], domain=page["domain"],
+            stage="supplemental_search", source_origin=source_origin, content_origin=content_origin)
 
     source_diagnostics = diagnostics()
     if not inspected:
@@ -426,7 +526,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "sources_inspected": len(inspected),
             "distinct_publishers": len({s["domain"] for s in inspected}),
             "primary_sources": [s["domain"] for s in inspected if s["primary_source"]],
-            "sources": [{k: s[k] for k in ("title", "url", "domain", "primary_source")} for s in inspected],
+            "sources": [{**{k: s[k] for k in ("title", "url", "domain", "primary_source")}, "content_origin": s.get("content_origin", "publisher_fetch")} for s in inspected],
             "claim_results": [],
             "evidence_facts": [],
             "original_event_date": None,
