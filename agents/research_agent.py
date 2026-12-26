@@ -1816,7 +1816,14 @@ def build_story_selector_reports(ranked_candidates):
             "evidence_quality": candidate.get("evidence_quality"),
             "metrics": {key: metrics.get(key) for key in metric_fields if key in metrics},
             "youtube_metrics": {key: youtube.get(key) for key in youtube_fields if key in youtube},
-            "sources": candidate.get("source_publishers", [])[:6],
+            "sources": [
+                {
+                    "publisher": source.get("publisher"),
+                    "domain": source.get("domain"),
+                    "url_resolution_status": source.get("url_resolution_status"),
+                }
+                for source in candidate.get("source_publishers", [])[:4]
+            ],
         })
         verification_items.append({
             "candidate_reference": reference,
