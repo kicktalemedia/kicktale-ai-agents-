@@ -269,6 +269,11 @@ def validate_output(data, request):
         status = "UNVERIFIED"
     data["evidence_status"] = status
     data["shorts"] = validate_format(data, "shorts", 6, 8, "seconds", 55)
+    verified_facts = extract_verified_evidence(request.verification_report)
+    if not verified_facts:
+        data["shorts"]["editorial_warnings"].append(
+            "No quote-validated evidence facts reached the Scriptwriter. Strengthen research verification before production."
+        )
     # KICKTALE currently produces Shorts only. Discard any legacy long-form field.
     data.pop("long_form", None)
     for field in ("claims_requiring_human_review", "unsupported_or_uncertain_details", "production_notes"):
@@ -335,12 +340,13 @@ def write_script(request: ScriptwriterRequest):
             "version": APP_VERSION,
             "status": "completed",
             "scripts": result,
+            "evidence_facts_available": len(extract_verified_evidence(request.verification_report)),
             "human_approval_required": True
         }
     except RateLimitError:
         raise HTTPException(
             status_code=429,
-            detail="Groq rate limit reached while generating scripts. Check quota and retry later."
+            detail="Gemini rate limit reached while generating scripts. Check quota and retry later."
         )
     except HTTPException:
         raise
