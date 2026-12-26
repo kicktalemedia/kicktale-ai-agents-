@@ -1,10 +1,10 @@
 # KICKTALE AI Agents
 
-Universal, YouTube-first story discovery and storytelling automation for KICKTALE.
+Universal, research-first story discovery and storytelling automation for KICKTALE.
 
 **Tagline:** Every Story Has a Secret.
 
-## Research pipeline (v10.4.0)
+## Research pipeline (v10.5.0)
 
 1. Discover recent stories across seven editorial categories.
 2. Cluster coverage about the same event and filter category false positives.
@@ -13,9 +13,11 @@ Universal, YouTube-first story discovery and storytelling automation for KICKTAL
 5. Classify claims conservatively: CORROBORATED requires at least two distinct publisher domains, including a primary/institutional source; secondary-only support is REPORTED; weak evidence is UNVERIFIED.
 6. Accept an original event date only when an exact ISO date and verbatim supporting quote are present in inspected article text. RSS publication dates are never treated as event dates.
 7. Match YouTube videos using story-specific terms as well as general topic overlap; reject generic category-only matches.
-8. Keep story potential, audience demand and evidence confidence as separate scores.
-9. Keep research insufficient unless the candidate passes all required source, corroboration, event-date and demand gates.
-10. Require human approval before production or publishing.
+8. Check minimum research availability before selection: at least two relevant articles, two identifiable publisher domains, and evidence quality that is not Weak.
+9. Rank eligible candidates by AI editorial/storytelling potential. Research depth is displayed as context; it does not replace story quality.
+10. YouTube views, popularity and engagement do not influence story ranking. YouTube results may remain visible as optional audience context only.
+11. Unknown event dates, unresolved publisher links, or incomplete automated verification are clearly flagged for manual review; they are not silently treated as verified.
+12. Require human approval and manual fact review before production or publishing.
 
 ### Important limitations
 
