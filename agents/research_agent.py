@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "10.0.0"
+APP_VERSION = "10.1.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -39,6 +39,7 @@ MAX_RATE_LIMIT_RETRIES = 3
 URL_RESOLVE_TIMEOUT = 5
 YOUTUBE_RESEARCH_MAX_CANDIDATES = 6
 YOUTUBE_LOOKBACK_DAYS = 30
+MIN_RELEVANT_YOUTUBE_VIDEOS = 2
 
 PROMOTION_TERMS = [
     "movie trailer", "film trailer", "official trailer",
@@ -255,6 +256,41 @@ def resolve_article_url(url):
     return url, "unknown", False
 
 
+CATEGORY_EXCLUSION_TERMS = {
+    "MYSTERIES": [
+        "celebrity", "singer", "actor", "actress", "pop star", "reality star",
+        "boyfriend", "girlfriend", "dating", "relationship", "special man",
+        "romance", "celebrity gossip"
+    ],
+    "NATURE_AND_ANIMALS": [
+        "applications open", "funding opportunity", "grant applications",
+        "apply now", "conservation fund for threatened wildlife"
+    ]
+}
+
+EVERGREEN_LISTICLE_TERMS = [
+    "best haunted hotels", "top haunted hotels", "haunted hotels in",
+    "best of", "top 10", "top ten", "ultimate guide", "complete guide",
+    "things to know", "places to visit"
+]
+
+
+def is_category_excluded(article, category_key):
+    """Reject known category false positives and evergreen listicles."""
+    text = normalize_text(article.get("title", "") + " " + article.get("summary", ""))
+    if any(normalize_text(term) in text for term in CATEGORY_EXCLUSION_TERMS.get(category_key, [])):
+        return True
+    if category_key == "GHOST_AND_PARANORMAL":
+        title = normalize_text(article.get("title", ""))
+        if any(normalize_text(term) in title for term in EVERGREEN_LISTICLE_TERMS):
+            return True
+        if re.search(r"^\d+\s", title) and any(
+            word in title for word in ("haunted", "ghost", "paranormal")
+        ):
+            return True
+    return False
+
+
 def is_promotional(article):
     """Reject entertainment marketing and retrospective packaging, not genuine reporting."""
     text = normalize_text(article.get("title", "") + " " + article.get("summary", ""))
@@ -376,7 +412,8 @@ def fetch_rss_query(query, category_key, cutoff, now):
                 "related_categories": [category_key]
             }
 
-            if is_promotional(article) or not category_relevance(article, category_key):
+            if (is_promotional(article) or is_category_excluded(article, category_key)
+                    or not category_relevance(article, category_key)):
                 continue
             articles.append(article)
 
@@ -594,6 +631,24 @@ def request_ai_analysis(client, system_prompt, user_prompt):
                 continue
             raise
 
+def candidate_matches_article(candidate, article):
+    """Check that a cited article actually concerns the candidate event."""
+    candidate_text = " ".join([
+        candidate.get("topic", ""),
+        candidate.get("suggested_title", ""),
+        candidate.get("trend_keyword", "")
+    ])
+    article_text = article.get("title", "") + " " + article.get("summary", "")
+    candidate_tokens = _relevance_tokens(candidate_text)
+    article_tokens = _relevance_tokens(article_text)
+    shared = candidate_tokens.intersection(article_tokens)
+    overlap = len(shared) / max(1, min(len(candidate_tokens), len(article_tokens)))
+    phrase_similarity = SequenceMatcher(
+        None, normalize_text(candidate_text), normalize_text(article_text)
+    ).ratio()
+    return (len(shared) >= 2 and overlap >= 0.18) or phrase_similarity >= 0.42
+
+
 def analyze_one_category(client, category_key, articles):
     category = CATEGORIES[category_key]
     selected_articles = articles[:AI_ARTICLES_PER_CATEGORY]
@@ -637,6 +692,18 @@ def analyze_one_category(client, category_key, articles):
         ))
         if not valid_numbers:
             continue
+
+        # The model may cite articles from the same category that describe
+        # different events. Keep only articles with meaningful event overlap.
+        candidate["topic"] = topic
+        matched_numbers = [
+            number for number in valid_numbers
+            if candidate_matches_article(candidate, selected_articles[number - 1])
+        ]
+        if not matched_numbers:
+            print(f"Rejected candidate with no event-matching source articles: {topic[:100]}")
+            continue
+        valid_numbers = matched_numbers
 
         candidate["topic"] = topic
         candidate["category"] = category_key
@@ -720,16 +787,79 @@ def discover_story_candidates(client, articles):
     return candidates
 
 
+YOUTUBE_STOP_WORDS = {
+    "the", "a", "an", "in", "on", "of", "to", "and", "for", "with",
+    "from", "how", "why", "new", "discovery", "mystery", "story",
+    "study", "research", "scientist", "scientists", "reveals", "report",
+    "reports", "found", "finds", "announces", "could", "may", "says",
+    "according", "first", "latest", "after", "during", "about", "this",
+    "that", "their", "they", "into", "over", "under", "what", "when",
+    "where", "who", "was", "were", "are", "has", "have", "had", "its",
+    "years", "year", "days", "day", "video", "videos", "news", "official"
+}
+
+YOUTUBE_NOISE_TERMS = {
+    "minecraft", "gameplay", "gaming", "maizen", "cartoon", "animation",
+    "animated", "toy", "toys", "prank", "compilation"
+}
+
+
+def _relevance_tokens(text):
+    normalized = normalize_text(text)
+    return {
+        word for word in normalized.split()
+        if len(word) > 2 and word not in YOUTUBE_STOP_WORDS
+    }
+
+
+def youtube_video_relevance(candidate, video_title):
+    """Return a 0-100 title relevance score, or 0 for unrelated search noise."""
+    candidate_text = " ".join([
+        candidate.get("topic", ""),
+        candidate.get("trend_keyword", "")
+    ])
+    candidate_tokens = _relevance_tokens(candidate_text)
+    if len(candidate_tokens) < 2:
+        candidate_tokens = _relevance_tokens(
+            candidate_text + " " + candidate.get("suggested_title", "")
+        )
+    video_tokens = _relevance_tokens(video_title)
+    if not candidate_tokens or not video_tokens:
+        return 0
+
+    shared = candidate_tokens.intersection(video_tokens)
+    overlap = len(shared) / max(1, min(len(candidate_tokens), len(video_tokens)))
+    if len(shared) < 2 or overlap < 0.25:
+        return 0
+
+    # Gaming/cartoon results frequently reuse animal or mystery keywords
+    # without covering the real-world event being researched.
+    noise = YOUTUBE_NOISE_TERMS.intersection(video_tokens)
+    if noise and len(shared) < 3:
+        return 0
+    return round(min(100, overlap * 100), 1)
+
+
+def robust_youtube_demand_score(views_per_day):
+    """Use the median of relevant videos; require at least two matches."""
+    values = sorted(
+        float(value) for value in views_per_day
+        if value is not None and float(value) >= 0
+    )
+    if len(values) < MIN_RELEVANT_YOUTUBE_VIDEOS:
+        return 0.0, None
+    middle = len(values) // 2
+    median_value = (
+        values[middle] if len(values) % 2
+        else (values[middle - 1] + values[middle]) / 2
+    )
+    score = min(100, max(0, (math.log10(median_value + 1) / 5) * 100))
+    return round(score, 2), round(median_value, 1)
+
+
 def _candidate_tokens(candidate):
     text = normalize_text(candidate.get("topic", "") + " " + candidate.get("suggested_title", ""))
-    stop = {
-        "the", "a", "an", "in", "on", "of", "to", "and", "for", "with",
-        "from", "how", "why", "new", "discovery", "mystery", "story",
-        "study", "research", "scientist", "scientists", "reveals", "report",
-        "reports", "found", "finds", "announces", "could", "may", "says",
-        "according", "first", "latest", "after", "during", "about"
-    }
-    return {word for word in text.split() if len(word) > 2 and word not in stop}
+    return {word for word in text.split() if len(word) > 2 and word not in YOUTUBE_STOP_WORDS}
 
 
 def _candidate_trigrams(candidate):
@@ -941,19 +1071,39 @@ def get_youtube_demand_data(candidates):
                     "url": f"https://www.youtube.com/watch?v={item.get('id')}"
                 })
 
-            videos.sort(key=lambda item: item["view_count"], reverse=True)
-            avg_daily = sum(views_per_day) / len(views_per_day) if views_per_day else 0
-            # Log scaling avoids one viral outlier dominating the entire score.
-            demand_score = min(100, max(0, (math.log10(avg_daily + 1) / 5) * 100))
+            raw_video_count = len(videos)
+            relevant_videos = []
+            for video in videos:
+                relevance = youtube_video_relevance(candidate, video["title"])
+                if relevance > 0:
+                    video["relevance_score"] = relevance
+                    relevant_videos.append(video)
+            relevant_videos.sort(key=lambda item: item["view_count"], reverse=True)
+            relevant_daily = [
+                video["views_per_day_proxy"] for video in relevant_videos
+                if video.get("views_per_day_proxy") is not None
+            ]
+            demand_score, median_daily = robust_youtube_demand_score(relevant_daily)
+            avg_daily = (
+                sum(relevant_daily) / len(relevant_daily) if relevant_daily else 0
+            )
             results[key] = {
                 "available": True,
                 "keyword": keyword,
-                "sampled_video_count": len(videos),
+                "raw_sampled_video_count": raw_video_count,
+                "sampled_video_count": len(relevant_videos),
+                "relevant_video_count": len(relevant_videos),
+                "excluded_irrelevant_video_count": raw_video_count - len(relevant_videos),
                 "average_views_per_day_proxy": round(avg_daily, 1),
-                "top_video_views": max((video["view_count"] for video in videos), default=0),
-                "demand_score": round(demand_score, 2),
-                "videos": videos[:5],
-                "status": "measured_recent_video_performance",
+                "median_views_per_day_proxy": median_daily,
+                "top_video_views": max((video["view_count"] for video in relevant_videos), default=0),
+                "demand_score": demand_score,
+                "videos": relevant_videos[:5],
+                "status": (
+                    "measured_relevant_video_performance"
+                    if len(relevant_videos) >= MIN_RELEVANT_YOUTUBE_VIDEOS
+                    else "insufficient_relevant_videos"
+                ),
                 "lookback_days": YOUTUBE_LOOKBACK_DAYS,
                 "measurement_note": (
                     "Views divided by video age is a rough lifetime daily-average proxy, "
@@ -1011,7 +1161,12 @@ def calculate_candidate_metrics(candidate, youtube_data):
         or domain in {"nasa.gov", "esa.int", "noaa.gov", "nature.com", "science.org"}
     })
     corroboration = "multiple_publisher_domains" if source_count >= 2 else "single_source_only"
-    candidate["evidence_quality"] = "Strong" if source_count >= 3 else ("Moderate" if source_count >= 2 else "Weak")
+    # Preserve the model's cautious evidence assessment. Domain count is a
+    # coverage signal, not a factual-quality or independence verdict.
+    evidence = clean_text(candidate.get("evidence_quality", "Weak")).capitalize()
+    candidate["evidence_quality"] = (
+        evidence if evidence in ("Strong", "Moderate", "Weak") else "Weak"
+    )
     candidate["source_corroboration_status"] = corroboration
     candidate["source_corroboration_note"] = (
         "Distinct publisher domains are a coverage signal, not proof of independent reporting "
@@ -1053,7 +1208,8 @@ def calculate_candidate_metrics(candidate, youtube_data):
     editorial_score = float(candidate.get("editorial_potential_score", 50))
     youtube_key = candidate["category"] + ":" + candidate["topic"]
     youtube = youtube_data.get("results", {}).get(youtube_key)
-    if youtube and youtube.get("available") and youtube.get("sampled_video_count", 0) > 0:
+    if (youtube and youtube.get("available")
+            and youtube.get("sampled_video_count", 0) >= MIN_RELEVANT_YOUTUBE_VIDEOS):
         youtube_score = float(youtube.get("demand_score", 0))
         score = (
             youtube_score * 0.45 + coverage_score * 0.20
@@ -1150,8 +1306,12 @@ def assess_winner(winner, candidate_count):
     if metrics.get("original_event_freshness") == "unknown":
         reasons.append("Original event date is unknown; recency must be checked independently.")
     youtube = metrics.get("youtube_demand", {})
-    if not youtube.get("available") or youtube.get("sampled_video_count", 0) < 1:
-        reasons.append("YouTube demand evidence is unavailable; configure the YouTube Data API key or retry research.")
+    if not youtube.get("available") or youtube.get("sampled_video_count", 0) < MIN_RELEVANT_YOUTUBE_VIDEOS:
+        reasons.append(
+            "Fewer than two relevant YouTube videos matched this story; demand evidence is insufficient."
+        )
+    if winner.get("publisher_link_quality") != "all_direct_publisher_links":
+        reasons.append("One or more publisher links remain unresolved; source inspection is incomplete.")
 
     sufficient = len(reasons) == 0
     confidence = "Low" if not sufficient else (
@@ -1242,11 +1402,12 @@ def research_trends(request: ResearchRequest):
             "category_article_counts": category_counts,
             "articles_found": len(articles),
             "ai_analysis_strategy": (
-                "YouTube-first demand research using recent public video performance, six-topic API quota cap, "
-                "strictly labelled lifetime daily-average proxies, title-led news relevance, "
-                "cross-category duplicate clustering, sequential AI analysis, rate-limit backoff, "
-                "publisher-link quality checks, exact-date validation, separate publication and "
-                "original-event freshness, and strict quality gates."
+                "YouTube-first demand research using recent public video performance, title-level video relevance "
+                "filtering, median demand scoring with a two-video minimum, six-topic API quota cap, "
+                "strictly labelled lifetime daily-average proxies, category false-positive filters, "
+                "candidate-to-source event matching, cross-category duplicate clustering, sequential "
+                "AI analysis, rate-limit backoff, publisher-link quality checks, exact-date validation, "
+                "separate publication and original-event freshness, and strict quality gates."
             ),
             "story_candidates_found": len(ranked_candidates),
             "minimum_candidates_required": MIN_STORY_CANDIDATES,
@@ -1263,9 +1424,9 @@ def research_trends(request: ResearchRequest):
             "selected_story": selected_story,
             "research_quality_assessment": assessment,
             "selection_explanation": (
-                "Candidates are compared primarily using sampled recent YouTube video performance, "
-                "then news coverage, publisher diversity, article publication freshness "
-                "and editorial potential. "
+                "Candidates are compared using only title-relevant recent YouTube video performance "
+                "when at least two relevant videos are found, then news coverage, publisher diversity, "
+                "article publication freshness and editorial potential. "
                 "Original-event freshness is reported separately and is never inferred from "
                 "the article publication date. Independent fact verification is not performed "
                 "by this agent."
