@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "9.8.0"
+APP_VERSION = "9.9.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -82,9 +82,12 @@ CATEGORY_RULES = {
             "inscription", "prehistoric", "manuscript", "archaeological site",
             "excavated", "excavation site"],
         "queries": ["archaeological discovery ancient civilization",
-            "historical discovery new evidence ancient site"],
+            "historical discovery new evidence ancient site",
+            "archaeologists excavation newly discovered tomb inscription 2026",
+            "ancient artifact temple burial site excavation discovery"],
         "retry_queries": ["archaeologists discover ancient site",
-            "new archaeological discovery history"]
+            "new archaeological discovery history",
+            "museum university archaeology excavation announcement"]
     },
     "GHOST_AND_PARANORMAL": {
         "anchors": ["paranormal", "haunted", "haunting", "ghost",
@@ -117,9 +120,12 @@ CATEGORY_RULES = {
             "behaviour", "bandicoot", "panda", "whale", "dolphin",
             "wild population", "new species", "species discovery"],
         "queries": ["rare animal wildlife discovery research",
-            "unusual animal behavior scientific study"],
+            "unusual animal behavior scientific study",
+            "endangered species conservation new research population study",
+            "rare wildlife sighting documented research 2026"],
         "retry_queries": ["wildlife research new animal discovery",
-            "rare species animal scientific study"]
+            "rare species animal scientific study",
+            "newly documented animal behavior conservation study"]
     },
     "MYSTERIES": {
         "anchors": ["mystery", "mysterious", "unexplained", "unsolved",
@@ -139,9 +145,12 @@ CATEGORY_RULES = {
             "record", "human story", "rescued alive", "survived against",
             "survival story"],
         "queries": ["extraordinary true story survival real event",
-            "remarkable human story unusual real event"],
+            "remarkable human story unusual real event",
+            "remarkable rescue survival story verified local news 2026",
+            "unexpected human survival reunion rescue real incident"],
         "retry_queries": ["extraordinary real life survival story",
-            "remarkable true story unusual discovery"]
+            "remarkable true story unusual discovery",
+            "official documented rescue survival profile recent"]
     }
 }
 
@@ -663,27 +672,88 @@ def discover_story_candidates(client, articles):
     return candidates
 
 
+def _candidate_tokens(candidate):
+    text = normalize_text(candidate.get("topic", "") + " " + candidate.get("suggested_title", ""))
+    stop = {
+        "the", "a", "an", "in", "on", "of", "to", "and", "for", "with",
+        "from", "how", "why", "new", "discovery", "mystery", "story",
+        "study", "research", "scientist", "scientists", "reveals", "report",
+        "reports", "found", "finds", "announces", "could", "may", "says",
+        "according", "first", "latest", "after", "during", "about"
+    }
+    return {word for word in text.split() if len(word) > 2 and word not in stop}
+
+
+def _candidate_trigrams(candidate):
+    text = normalize_text(candidate.get("topic", "") + " " + candidate.get("suggested_title", ""))
+    stop = {
+        "the", "a", "an", "in", "on", "of", "to", "and", "for", "with",
+        "from", "how", "why", "new", "discovery", "mystery", "story",
+        "study", "research", "scientist", "scientists", "reveals", "report",
+        "reports", "found", "finds", "announces", "could", "may", "says",
+        "according", "first", "latest", "after", "during", "about"
+    }
+    words = [word for word in text.split() if word not in stop]
+    return {tuple(words[index:index + 3]) for index in range(max(0, len(words) - 2))}
+
+
+def _same_story_candidate(left, right):
+    left_tokens = _candidate_tokens(left)
+    right_tokens = _candidate_tokens(right)
+    if not left_tokens or not right_tokens:
+        return False
+
+    # Compare only meaningful topic terms; generic news phrasing must not
+    # make unrelated stories look similar.
+    lt = " ".join(word for word in normalize_text(
+        left.get("topic", "") + " " + left.get("suggested_title", "")
+    ).split() if word in left_tokens)
+    rt = " ".join(word for word in normalize_text(
+        right.get("topic", "") + " " + right.get("suggested_title", "")
+    ).split() if word in right_tokens)
+    if lt and rt and SequenceMatcher(None, lt, rt).ratio() >= 0.72:
+        return True
+
+    # Require a shared three-word phrase after generic terms are removed.
+    if _candidate_trigrams(left).intersection(_candidate_trigrams(right)):
+        return True
+
+    shared = left_tokens.intersection(right_tokens)
+    smaller = min(len(left_tokens), len(right_tokens))
+    return smaller >= 3 and len(shared) >= 3 and len(shared) / smaller >= 0.50
+
+
 def remove_duplicate_candidates(candidates):
+    """Merge same-event candidates across categories and retain their source evidence."""
     unique = []
     for candidate in candidates:
-        topic = normalize_text(candidate.get("topic", ""))
-        related_urls = {
-            article.get("url") for article in candidate.get("_related_articles", [])
-            if article.get("url")
-        }
-        duplicate = False
-        for existing in unique:
-            old_topic = normalize_text(existing.get("topic", ""))
-            old_urls = {
-                article.get("url") for article in existing.get("_related_articles", [])
-                if article.get("url")
-            }
-            similarity = SequenceMatcher(None, topic, old_topic).ratio()
-            if similarity >= 0.82 or related_urls.intersection(old_urls):
-                duplicate = True
+        matched = None
+        urls = {x.get("url") for x in candidate.get("_related_articles", []) if x.get("url")}
+        for old in unique:
+            old_urls = {x.get("url") for x in old.get("_related_articles", []) if x.get("url")}
+            if _same_story_candidate(candidate, old) or urls.intersection(old_urls):
+                matched = old
                 break
-        if not duplicate:
+        if matched is None:
+            candidate["also_relevant_categories"] = list(dict.fromkeys(candidate.get("also_relevant_categories", [])))
             unique.append(candidate)
+            continue
+        merged = matched.setdefault("_related_articles", [])
+        known = {x.get("url") for x in merged}
+        for article in candidate.get("_related_articles", []):
+            if article.get("url") not in known:
+                merged.append(article)
+                known.add(article.get("url"))
+        categories = set(matched.get("also_relevant_categories", []))
+        for category in [candidate.get("category")] + candidate.get("also_relevant_categories", []):
+            if category and category != matched.get("category"):
+                categories.add(category)
+        matched["also_relevant_categories"] = sorted(categories)
+        for field in ("supported_claims", "claims_to_verify"):
+            values = matched.setdefault(field, [])
+            for value in candidate.get(field, []):
+                if value not in values:
+                    values.append(value)
     return unique
 
 
@@ -712,10 +782,22 @@ def resolve_candidate_sources(candidates):
 
 def get_google_trends_data(candidates, geo=""):
     results = {}
+    diagnostics = {
+        "attempted_keywords": 0,
+        "successful_keywords": 0,
+        "empty_responses": 0,
+        "failed_keywords": 0,
+        "errors": []
+    }
     try:
         from pytrends.request import TrendReq
     except ImportError:
-        return {"available": False, "status": "pytrends is not installed", "results": results}
+        return {
+            "available": False,
+            "status": "provider_dependency_missing",
+            "diagnostics": diagnostics,
+            "results": results
+        }
 
     try:
         pytrends = TrendReq(hl="en-US", tz=0, timeout=(10, 25), retries=1, backoff_factor=0.2)
@@ -725,10 +807,12 @@ def get_google_trends_data(candidates, geo=""):
                 keyword = clean_text(candidate.get("topic", ""))[:80]
             if not keyword:
                 continue
+            diagnostics["attempted_keywords"] += 1
             try:
                 pytrends.build_payload(kw_list=[keyword, "news"], timeframe="now 7-d", geo=geo)
                 frame = pytrends.interest_over_time()
                 if frame is None or frame.empty or keyword not in frame.columns or "news" not in frame.columns:
+                    diagnostics["empty_responses"] += 1
                     continue
                 if "isPartial" in frame.columns:
                     frame = frame.drop(columns=["isPartial"])
@@ -741,6 +825,7 @@ def get_google_trends_data(candidates, geo=""):
                 keyword_earlier = float(earlier[keyword].mean()) if not earlier.empty else 0
                 anchor_earlier = float(earlier["news"].mean()) if not earlier.empty else 0
                 if anchor_recent <= 0:
+                    diagnostics["empty_responses"] += 1
                     continue
                 relative_interest = min(100, max(0, keyword_recent / anchor_recent * 100))
                 momentum = None
@@ -759,16 +844,35 @@ def get_google_trends_data(candidates, geo=""):
                     "geo": geo or "Worldwide",
                     "timeframe": "now 7-d"
                 }
+                diagnostics["successful_keywords"] += 1
             except Exception as error:
+                diagnostics["failed_keywords"] += 1
+                if len(diagnostics["errors"]) < 3:
+                    diagnostics["errors"].append(str(error)[:180])
                 print(f"Trend lookup failed for {keyword}: {error}")
+
+        if diagnostics["successful_keywords"]:
+            status = "available" if not diagnostics["failed_keywords"] else "partial_data"
+        elif diagnostics["failed_keywords"]:
+            status = "provider_request_failed"
+        elif diagnostics["attempted_keywords"] and diagnostics["empty_responses"] == diagnostics["attempted_keywords"]:
+            status = "no_search_interest_data"
+        else:
+            status = "no_usable_data"
         return {
             "available": bool(results),
-            "status": "Google Trends data collected" if results else "No usable Google Trends data returned",
+            "status": status,
+            "diagnostics": diagnostics,
             "results": results
         }
     except Exception as error:
-        print(f"Google Trends error: {error}")
-        return {"available": False, "status": str(error)[:250], "results": results}
+        diagnostics["errors"].append(str(error)[:180])
+        return {
+            "available": False,
+            "status": "provider_unavailable_or_rate_limited",
+            "diagnostics": diagnostics,
+            "results": results
+        }
 
 
 def calculate_candidate_metrics(candidate, trends):
@@ -784,6 +888,19 @@ def calculate_candidate_metrics(candidate, trends):
 
     coverage_count = len(related_articles)
     source_count = len(domains)
+    primary_domains = sorted({
+        domain for domain in domains
+        if domain.endswith(".gov") or domain.endswith(".edu")
+        or domain in {"nasa.gov", "esa.int", "noaa.gov", "nature.com", "science.org"}
+    })
+    corroboration = "multiple_publisher_domains" if source_count >= 2 else "single_source_only"
+    candidate["evidence_quality"] = "Strong" if source_count >= 3 else ("Moderate" if source_count >= 2 else "Weak")
+    candidate["source_corroboration_status"] = corroboration
+    candidate["source_corroboration_note"] = (
+        "Distinct publisher domains are a coverage signal, not proof of independent reporting "
+        "or factual verification."
+    )
+    candidate["primary_or_institutional_domains"] = primary_domains
     coverage_score = min(100, coverage_count * 25)
     diversity_score = min(100, source_count * 25)
 
@@ -841,6 +958,8 @@ def calculate_candidate_metrics(candidate, trends):
         "news_coverage_count": coverage_count,
         "distinct_source_domains": source_count,
         "source_domains": sorted(domains),
+        "primary_or_institutional_domains": primary_domains,
+        "source_corroboration_status": corroboration,
         "publisher_names": publishers,
         "average_article_age_hours": round(avg_age, 1) if avg_age is not None else None,
         "publication_freshness_score": round(publication_freshness, 2),
