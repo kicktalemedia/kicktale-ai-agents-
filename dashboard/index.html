@@ -182,7 +182,7 @@ label{display:block;font-size:10px;font-weight:800;color:#b8c4d5;margin:12px 0 6
 <script>
 const DEFAULT_API="https://kicktale-ai-researcher.onrender.com";
 const STORE="kicktale_creator_studio_v1";
-const initial={apiUrl:DEFAULT_API,apiKey:"",research:null,story:null,approvedStory:false,script:null,narration:"",scriptApproved:false,visualPlan:null,stockResults:null,selectedAssets:[],qc:null,videoName:"",lastStatus:"New"};
+const initial={apiUrl:DEFAULT_API,apiKey:"",research:null,story:null,approvedStory:false,script:null,scriptStoryHeadline:"",narration:"",scriptApproved:false,visualPlan:null,stockResults:null,selectedAssets:[],qc:null,videoName:"",lastStatus:"New"};
 let state=loadState();
 function loadState(){try{return {...initial,...JSON.parse(localStorage.getItem(STORE)||"{}")}}catch(e){return {...initial}}}
 function saveState(){try{localStorage.setItem(STORE,JSON.stringify(state))}catch(e){toast("Browser storage is full. Export a backup and clear older browser data.");}updateDashboardStats()}
