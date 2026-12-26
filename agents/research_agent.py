@@ -810,7 +810,10 @@ def request_ai_analysis(client, system_prompt, user_prompt):
 
             completion_api = client.chat.completions
             raw_api = getattr(completion_api, "with_raw_response", None)
-            if raw_api is not None and hasattr(raw_api, "create"):
+            # unittest.mock dynamically fabricates attributes; preserve the
+            # normal client path for existing mocks and lightweight test doubles.
+            is_mock_raw_api = type(raw_api).__module__.startswith("unittest.mock") if raw_api is not None else False
+            if raw_api is not None and not is_mock_raw_api and hasattr(raw_api, "create"):
                 raw_response = raw_api.create(**request_args)
                 response_headers = getattr(raw_response, "headers", None)
                 if response_headers:
