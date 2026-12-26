@@ -18,11 +18,11 @@ load_dotenv()
 
 router = APIRouter()
 
-APP_VERSION = "9.3.0"
+APP_VERSION = "9.4.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
-AI_ARTICLES_PER_CATEGORY = 4
+AI_ARTICLES_PER_CATEGORY = 6
 MAX_SUMMARY_LENGTH = 220
 AI_MAX_TOKENS = 900
 
@@ -32,35 +32,70 @@ MIN_WINNER_SOURCES = 2
 
 MAX_CANDIDATES_PER_CATEGORY = 2
 
-CATEGORIES = {
+# Terms that usually indicate promotional or low-value content.
+PROMOTION_TERMS = [
+    "movie trailer", "film trailer", "official trailer",
+    "netflix series", "netflix show", "tv series",
+    "streaming series", "movie review", "film review",
+    "box office", "cast interview", "celebrity interview",
+    "theatre promotion", "theater promotion",
+    "podcast episode", "new podcast", "book review",
+    "books of the year", "year in review",
+    "photos of the year", "best of the year",
+    "christmas event", "holiday event",
+    "tickets available", "buy tickets",
+    "sponsored content", "press release",
+    "giveaway", "contest winner"
+]
+
+CATEGORY_RULES = {
     "AI_AND_TECHNOLOGY": {
-        "name": "AI and Technology",
+        "anchors": [
+            "artificial intelligence", "ai model", "machine learning",
+            "robot", "robotics", "computer", "software",
+            "technology", "algorithm", "chip", "semiconductor",
+            "quantum", "cybersecurity", "automation",
+            "scientist", "researchers", "research",
+            "invention", "device", "digital"
+        ],
         "queries": [
-            "artificial intelligence breakthrough",
-            "new technology invention robotics"
+            "artificial intelligence breakthrough research",
+            "new technology invention robotics computing"
         ],
         "retry_queries": [
-            "AI research technology latest news",
-            "robotics computing technology discovery"
+            "AI research technology latest discovery",
+            "robotics computing technology scientific study"
         ]
     },
     "HISTORY": {
-        "name": "History",
+        "anchors": [
+            "archaeology", "archaeologist", "archaeological",
+            "ancient", "historical", "history", "civilization",
+            "civilisation", "artifact", "artefact", "excavation",
+            "ruins", "empire", "medieval", "roman", "egyptian",
+            "viking", "tomb", "inscription", "century",
+            "prehistoric", "manuscript"
+        ],
         "queries": [
-            "historical discovery ancient civilization",
-            "archaeology historical mystery"
+            "archaeological discovery ancient civilization",
+            "historical discovery new evidence ancient site"
         ],
         "retry_queries": [
             "archaeologists discover ancient site",
             "new archaeological discovery history",
-            "ancient civilization historical discovery"
+            "ancient civilization historical research"
         ]
     },
     "GHOST_AND_PARANORMAL": {
-        "name": "Ghost and Paranormal",
+        "anchors": [
+            "paranormal", "haunted", "haunting", "ghost",
+            "apparition", "poltergeist", "supernatural",
+            "paranormal investigation", "reported encounter",
+            "ghost investigation", "unexplained activity"
+        ],
         "queries": [
-            "haunted place paranormal investigation",
-            "reported ghost encounter paranormal"
+            "paranormal investigation reported haunting",
+            "haunted place documented ghost encounter"
         ],
         "retry_queries": [
             "paranormal investigation reported haunting",
@@ -68,21 +103,35 @@ CATEGORIES = {
         ]
     },
     "SCIENCE_AND_SPACE": {
-        "name": "Science and Space",
+        "anchors": [
+            "nasa", "esa", "astronomy", "astronomer",
+            "space", "planet", "star", "galaxy", "universe",
+            "telescope", "scientific", "science", "researchers",
+            "scientists", "study", "discovery", "physics",
+            "biology", "chemistry", "fossil", "climate",
+            "research paper", "scientific journal"
+        ],
         "queries": [
-            "space discovery NASA astronomy",
-            "scientific discovery breakthrough"
+            "new space discovery NASA astronomy research",
+            "scientific discovery published research study"
         ],
         "retry_queries": [
             "new astronomy research discovery",
-            "scientists publish new scientific discovery"
+            "scientists publish scientific discovery"
         ]
     },
     "NATURE_AND_ANIMALS": {
-        "name": "Nature and Animals",
+        "anchors": [
+            "wildlife", "animal", "animals", "species",
+            "mammal", "bird", "reptile", "marine",
+            "ocean", "forest", "ecosystem", "conservation",
+            "endangered", "rare species", "habitat",
+            "zoologist", "biologist", "nature",
+            "migration", "behavior", "behaviour"
+        ],
         "queries": [
-            "rare animal wildlife discovery",
-            "unusual animal behavior nature"
+            "rare animal wildlife discovery research",
+            "unusual animal behavior scientific study"
         ],
         "retry_queries": [
             "wildlife research new animal discovery",
@@ -90,27 +139,48 @@ CATEGORIES = {
         ]
     },
     "MYSTERIES": {
-        "name": "Mysteries",
+        "anchors": [
+            "mystery", "mysterious", "unexplained",
+            "unsolved", "unknown", "enigma",
+            "investigation", "missing", "strange discovery",
+            "unidentified", "puzzling", "evidence",
+            "hidden", "secret", "mysterious object"
+        ],
         "queries": [
-            "unexplained mystery strange discovery",
-            "mysterious event investigation"
+            "unexplained mystery strange discovery evidence",
+            "mysterious event investigation new evidence"
         ],
         "retry_queries": [
             "unsolved historical mystery new evidence",
-            "mysterious discovery investigation"
+            "mysterious discovery investigation evidence"
         ]
     },
     "UNBELIEVABLE_REAL_STORIES": {
-        "name": "Unbelievable Real Stories",
+        "anchors": [
+            "survived", "survival", "rescued", "rescue",
+            "extraordinary", "remarkable", "miracle",
+            "real story", "true story", "unexpected",
+            "unlikely", "against all odds", "incredible",
+            "stranded", "missing person", "reunited",
+            "record", "human story"
+        ],
         "queries": [
-            "extraordinary true story survival",
-            "remarkable human story unusual event"
+            "extraordinary true story survival real event",
+            "remarkable human story unusual real event"
         ],
         "retry_queries": [
             "extraordinary real life survival story",
             "remarkable true story unusual discovery"
         ]
     }
+}
+
+CATEGORIES = {
+    key: {
+        "name": key.replace("_", " ").title(),
+        **value
+    }
+    for key, value in CATEGORY_RULES.items()
 }
 
 
@@ -123,8 +193,14 @@ class ResearchRequest(BaseModel):
 
 
 def clean_text(value):
-    value = html.unescape(value or "")
+    value = html.unescape(str(value or ""))
     value = re.sub(r"<[^>]+>", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def normalize_text(value):
+    value = clean_text(value).lower()
+    value = re.sub(r"[^a-z0-9\s]", " ", value)
     return re.sub(r"\s+", " ", value).strip()
 
 
@@ -132,45 +208,41 @@ def get_domain(url):
     try:
         domain = urlparse(url).netloc.lower()
         domain = domain.split("@")[-1].split(":")[0]
-        return domain.removeprefix("www.")
+        domain = domain.removeprefix("www.")
+
+        if domain.endswith("google.com") or domain == "news.google.com":
+            return "unknown"
+
+        return domain or "unknown"
     except Exception:
         return "unknown"
 
 
 def get_publisher(entry, title):
-    """
-    Prefer the publisher metadata supplied by Google News RSS.
-    Never treat news.google.com as an independent publisher.
-    """
-
     source = entry.get("source", {})
 
     if hasattr(source, "get"):
         publisher_name = clean_text(source.get("title", ""))
-        publisher_url = clean_text(source.get("href", ""))
-
-        if not publisher_url:
-            publisher_url = clean_text(source.get("link", ""))
+        publisher_url = clean_text(
+            source.get("href", "") or source.get("link", "")
+        )
     else:
         publisher_name = ""
         publisher_url = ""
 
     publisher_domain = get_domain(publisher_url)
 
-    if publisher_domain == "news.google.com":
-        publisher_domain = "unknown"
-
     if publisher_name:
         return publisher_name, publisher_domain
 
-    # Google News titles commonly end with " - Publisher".
+    # Google News titles often end with " - Publisher".
     parts = title.rsplit(" - ", 1)
 
     if len(parts) == 2:
-        possible_publisher = clean_text(parts[1])
+        publisher_name = clean_text(parts[1])
 
-        if possible_publisher:
-            return possible_publisher, "unknown"
+        if publisher_name:
+            return publisher_name, "unknown"
 
     return "Publisher not identified", "unknown"
 
@@ -193,14 +265,63 @@ def parse_date(entry):
         return None
 
 
+def is_promotional(article):
+    text = normalize_text(
+        article.get("title", "") + " " +
+        article.get("summary", "")
+    )
+
+    return any(
+        normalize_text(term) in text
+        for term in PROMOTION_TERMS
+    )
+
+
+def category_relevance(article, category_key):
+    rules = CATEGORY_RULES[category_key]
+
+    text = normalize_text(
+        article.get("title", "") + " " +
+        article.get("summary", "")
+    )
+
+    matches = [
+        term for term in rules["anchors"]
+        if normalize_text(term) in text
+    ]
+
+    # A category match must be present in the title or summary.
+    title = normalize_text(article.get("title", ""))
+
+    title_matches = [
+        term for term in rules["anchors"]
+        if normalize_text(term) in title
+    ]
+
+    if not matches:
+        return False
+
+    # Require stronger relevance for vague mystery and true-story topics.
+    if category_key in [
+        "MYSTERIES",
+        "UNBELIEVABLE_REAL_STORIES"
+    ]:
+        return len(matches) >= 2 or len(title_matches) >= 1
+
+    return True
+
+
 def is_duplicate(article, existing):
-    title = article["title"].lower()
+    title = normalize_text(article.get("title", ""))
 
     for old in existing:
+        old_title = normalize_text(old.get("title", ""))
+
+        if not title or not old_title:
+            continue
+
         similarity = SequenceMatcher(
-            None,
-            title,
-            old["title"].lower()
+            None, title, old_title
         ).ratio()
 
         if similarity >= 0.86:
@@ -233,7 +354,7 @@ def fetch_rss_query(query, category_key, cutoff, now):
 
         for entry in feed.entries:
             title = clean_text(entry.get("title", ""))
-            url = entry.get("link", "")
+            url = clean_text(entry.get("link", ""))
 
             if not title or not url:
                 continue
@@ -247,15 +368,12 @@ def fetch_rss_query(query, category_key, cutoff, now):
                 continue
 
             publisher, publisher_domain = get_publisher(
-                entry,
-                title
+                entry, title
             )
 
             article = {
                 "category": category_key,
-                "category_name": CATEGORIES[
-                    category_key
-                ]["name"],
+                "category_name": CATEGORIES[category_key]["name"],
                 "title": title,
                 "url": url,
                 "published": published.isoformat(),
@@ -263,9 +381,15 @@ def fetch_rss_query(query, category_key, cutoff, now):
                     entry.get("summary", "")
                 )[:900],
                 "source": publisher,
-                "source_domain": publisher_domain,
-                "_date": published
+                "source_domain": publisher_domain
             }
+
+            # Remove promotions and unrelated search results.
+            if is_promotional(article):
+                continue
+
+            if not category_relevance(article, category_key):
+                continue
 
             articles.append(article)
 
@@ -285,27 +409,8 @@ def collect_category_articles(category_key, limit, days_back):
 
     articles = []
 
-    # First attempt: normal category queries.
-    for query in category["queries"]:
-        results = fetch_rss_query(
-            query,
-            category_key,
-            cutoff,
-            now
-        )
-
-        for article in results:
-            if not is_duplicate(article, articles):
-                articles.append(article)
-
-    # Retry with broader terms when coverage is insufficient.
-    if len(articles) < min(3, limit):
-        print(
-            f"Retrying {category_key}: "
-            f"only {len(articles)} articles found."
-        )
-
-        for query in category["retry_queries"]:
+    def add_results(queries):
+        for query in queries:
             results = fetch_rss_query(
                 query,
                 category_key,
@@ -317,20 +422,22 @@ def collect_category_articles(category_key, limit, days_back):
                 if not is_duplicate(article, articles):
                     articles.append(article)
 
-            if len(articles) >= min(3, limit):
-                break
+    add_results(category["queries"])
+
+    if len(articles) < min(3, limit):
+        print(
+            f"Retrying {category_key}: "
+            f"only {len(articles)} relevant articles found."
+        )
+
+        add_results(category["retry_queries"])
 
     articles.sort(
-        key=lambda item: item["_date"],
+        key=lambda item: item["published"],
         reverse=True
     )
 
-    selected = articles[:limit]
-
-    for article in selected:
-        article.pop("_date", None)
-
-    return selected
+    return articles[:limit]
 
 
 def collect_all_categories(limit, days_back):
@@ -347,7 +454,8 @@ def collect_all_categories(limit, days_back):
             all_articles.extend(results)
 
             print(
-                f"{category_key}: {len(results)} articles found"
+                f"{category_key}: {len(results)} "
+                f"relevant articles found"
             )
 
         except Exception as error:
@@ -357,7 +465,7 @@ def collect_all_categories(limit, days_back):
             )
 
     print(
-        f"Total collected articles: {len(all_articles)}"
+        f"Total relevant articles collected: {len(all_articles)}"
     )
 
     return all_articles
@@ -386,7 +494,6 @@ def parse_json_response(content):
 
         if isinstance(parsed, dict):
             return parsed
-
     except json.JSONDecodeError:
         pass
 
@@ -424,8 +531,6 @@ def parse_json_response(content):
                     if isinstance(parsed, dict):
                         return parsed
 
-                    break
-
     raise ValueError(
         "AI response contained incomplete or invalid JSON."
     )
@@ -435,24 +540,35 @@ def build_analysis_prompt(category, compact_material):
     system_prompt = """
 You are KICKTALE's professional story discovery analyst.
 
-Analyze the supplied recent articles and identify up to TWO
-distinct, specific storytelling opportunities.
+Your job is to identify up to TWO specific, credible,
+interesting storytelling opportunities.
 
-IMPORTANT RULES:
+STRICT EDITORIAL RULES:
 
 1. Use only information in the supplied articles.
 2. Never invent facts, dates, statistics or quotations.
 3. Never claim independent verification.
-4. Repeated coverage is not independent confirmation.
-5. Prefer stories supported by multiple identifiable publishers.
-6. Distinguish new events from old events receiving new coverage.
-7. Never present paranormal reports as proven facts.
-8. Reject rumours, vague topics and unsupported claims.
-9. Each candidate must be a specific story, not a broad subject.
-10. Use only the supplied article numbers.
-11. Do not create two candidates about the same event.
-12. Editorial score is not a virality prediction.
-13. Return an empty candidates array if no suitable story exists.
+4. Repeated coverage is not automatically independent confirmation.
+5. Prefer original reporting and identifiable publishers.
+6. Reject promotional content, entertainment marketing,
+   movie promotions, fictional shows, product advertisements,
+   social media posts and unrelated listicles.
+7. Distinguish a genuinely new event from an old event
+   receiving anniversary or retrospective coverage.
+8. Historical anniversaries are not new discoveries.
+9. Paranormal reports must be described as reports,
+   not established supernatural facts.
+10. Reject rumours, vague subjects and unsupported claims.
+11. Every candidate must belong to the assigned category.
+12. Each candidate must describe one specific event or discovery.
+13. Do not create multiple candidates about the same event.
+14. Use only the supplied article numbers.
+15. Include ALL supplied article numbers that genuinely
+    support the same story, not just one article.
+16. Do not count articles about unrelated stories as evidence.
+17. Editorial score is not a virality prediction.
+18. Return an empty candidates array if no suitable story exists.
+19. Do not invent publisher names or source details.
 
 Return one valid JSON object only.
 
@@ -469,8 +585,8 @@ Required structure:
       "unique_angle": "Storytelling angle",
       "trend_keyword": "Short search phrase",
       "source_article_numbers": [1, 2],
-      "supported_claims": ["Claim supported by supplied articles"],
-      "claims_to_verify": ["Claim requiring independent checking"],
+      "supported_claims": ["Supported claim"],
+      "claims_to_verify": ["Claim requiring checking"],
       "evidence_quality": "Strong, Moderate, or Weak",
       "editorial_potential_score": 75,
       "editorial_reason": "Reason for score"
@@ -480,11 +596,11 @@ Required structure:
 
 Return no more than TWO candidates.
 Use concise values.
-Do not repeat the article summaries.
+Return valid JSON only.
 """
 
     user_prompt = (
-        f"Category: {category}\n"
+        f"Assigned category: {category}\n"
         f"Articles: {json.dumps(compact_material, ensure_ascii=False)}"
     )
 
@@ -571,9 +687,7 @@ def analyze_one_category(client, category_key, articles):
             "publisher": article["source"][:100],
             "publisher_domain": article["source_domain"][:100],
             "published": article["published"],
-            "summary": (
-                article.get("summary", "")[:MAX_SUMMARY_LENGTH]
-            )
+            "summary": article.get("summary", "")[:MAX_SUMMARY_LENGTH]
         })
 
     system_prompt, user_prompt = build_analysis_prompt(
@@ -582,9 +696,7 @@ def analyze_one_category(client, category_key, articles):
     )
 
     parsed = request_ai_analysis(
-        client,
-        system_prompt,
-        user_prompt
+        client, system_prompt, user_prompt
     )
 
     raw_candidates = parsed.get("candidates", [])
@@ -606,19 +718,20 @@ def analyze_one_category(client, category_key, articles):
 
         if any(
             SequenceMatcher(
-                None,
-                topic.lower(),
-                old.lower()
+                None, topic.lower(), old.lower()
             ).ratio() >= 0.85
             for old in seen_topics
         ):
             continue
 
+        numbers = candidate.get("source_article_numbers", [])
+
+        if not isinstance(numbers, list):
+            continue
+
         valid_numbers = []
 
-        for number in candidate.get(
-            "source_article_numbers", []
-        ):
+        for number in numbers:
             if (
                 isinstance(number, int)
                 and not isinstance(number, bool)
@@ -644,8 +757,7 @@ def analyze_one_category(client, category_key, articles):
             score = 50
 
         candidate["editorial_potential_score"] = max(
-            0,
-            min(100, score)
+            0, min(100, score)
         )
 
         evidence = clean_text(
@@ -678,23 +790,20 @@ def discover_story_candidates(client, articles):
         ]
 
         if not category_articles:
-            print(f"No articles to analyze: {category_key}")
+            print(f"No relevant articles: {category_key}")
             continue
 
         try:
             print(f"Analyzing category: {category_key}")
 
             results = analyze_one_category(
-                client,
-                category_key,
-                category_articles
+                client, category_key, category_articles
             )
 
             candidates.extend(results)
 
             print(
-                f"{category_key}: "
-                f"{len(results)} candidate(s) found"
+                f"{category_key}: {len(results)} candidate(s)"
             )
 
         except RateLimitError:
@@ -706,6 +815,47 @@ def discover_story_candidates(client, articles):
             )
 
     return candidates
+
+
+def remove_duplicate_candidates(candidates):
+    unique = []
+
+    for candidate in candidates:
+        topic = normalize_text(candidate.get("topic", ""))
+
+        related_urls = {
+            article.get("url")
+            for article in candidate.get("_related_articles", [])
+            if article.get("url")
+        }
+
+        duplicate = False
+
+        for existing in unique:
+            old_topic = normalize_text(
+                existing.get("topic", "")
+            )
+
+            old_urls = {
+                article.get("url")
+                for article in existing.get("_related_articles", [])
+                if article.get("url")
+            }
+
+            similarity = SequenceMatcher(
+                None, topic, old_topic
+            ).ratio()
+
+            shared_urls = related_urls.intersection(old_urls)
+
+            if similarity >= 0.82 or shared_urls:
+                duplicate = True
+                break
+
+        if not duplicate:
+            unique.append(candidate)
+
+    return unique
 
 
 def get_google_trends_data(candidates, geo=""):
@@ -757,10 +907,7 @@ def get_google_trends_data(candidates, geo=""):
                 if "isPartial" in frame.columns:
                     frame = frame.drop(columns=["isPartial"])
 
-                if keyword not in frame.columns:
-                    continue
-
-                if "news" not in frame.columns:
+                if keyword not in frame.columns or "news" not in frame.columns:
                     continue
 
                 if len(frame.index) < 2:
@@ -793,13 +940,8 @@ def get_google_trends_data(candidates, geo=""):
                 momentum = None
 
                 if anchor_earlier > 0:
-                    earlier_ratio = (
-                        keyword_earlier / anchor_earlier
-                    )
-
-                    recent_ratio = (
-                        keyword_recent / anchor_recent
-                    )
+                    earlier_ratio = keyword_earlier / anchor_earlier
+                    recent_ratio = keyword_recent / anchor_recent
 
                     if earlier_ratio > 0:
                         momentum = (
@@ -807,7 +949,9 @@ def get_google_trends_data(candidates, geo=""):
                             / earlier_ratio
                         ) * 100
 
-                results[candidate["category"] + ":" + candidate["topic"]] = {
+                results[
+                    candidate["category"] + ":" + candidate["topic"]
+                ] = {
                     "available": True,
                     "keyword": keyword,
                     "relative_interest_index": round(
@@ -849,8 +993,7 @@ def get_google_trends_data(candidates, geo=""):
 
 def calculate_candidate_metrics(candidate, trends, days_back):
     related_articles = candidate.pop(
-        "_related_articles",
-        []
+        "_related_articles", []
     )
 
     domains = {
@@ -858,7 +1001,6 @@ def calculate_candidate_metrics(candidate, trends, days_back):
         for article in related_articles
         if article.get("source_domain")
         and article["source_domain"] != "unknown"
-        and article["source_domain"] != "news.google.com"
     }
 
     publishers = sorted({
@@ -976,8 +1118,7 @@ def calculate_candidate_metrics(candidate, trends, days_back):
     }
 
     candidate["source_urls"] = [
-        article["url"]
-        for article in related_articles
+        article["url"] for article in related_articles
     ]
 
     candidate["source_publishers"] = [
@@ -989,7 +1130,6 @@ def calculate_candidate_metrics(candidate, trends, days_back):
         for article in related_articles
     ]
 
-    # This agent has not independently verified the claims.
     candidate["verification_status"] = (
         "NOT_INDEPENDENTLY_VERIFIED"
     )
@@ -1003,9 +1143,7 @@ def rank_candidates(candidates, trends, days_back):
     for candidate in candidates:
         ranked.append(
             calculate_candidate_metrics(
-                candidate,
-                trends,
-                days_back
+                candidate, trends, days_back
             )
         )
 
@@ -1084,7 +1222,6 @@ def research_trends(request: ResearchRequest):
             f"KICKTALE Research Agent v{APP_VERSION} started."
         )
 
-        # Step 1: Collect articles from all seven categories.
         articles = collect_all_categories(
             request.limit,
             request.days_back
@@ -1094,25 +1231,22 @@ def research_trends(request: ResearchRequest):
             raise HTTPException(
                 status_code=404,
                 detail=(
-                    "No recent dated articles found "
+                    "No relevant recent dated articles found "
                     "across the seven categories."
                 )
             )
 
-        print(
-            f"Total articles collected: {len(articles)}"
-        )
-
-        # Step 2: Discover multiple candidates.
         client = Groq(api_key=api_key)
 
         candidates = discover_story_candidates(
-            client,
-            articles
+            client, articles
         )
 
+        # Remove duplicate candidate stories across categories.
+        candidates = remove_duplicate_candidates(candidates)
+
         print(
-            f"Total story candidates: {len(candidates)}"
+            f"Unique story candidates: {len(candidates)}"
         )
 
         if not candidates:
@@ -1132,19 +1266,19 @@ def research_trends(request: ResearchRequest):
                 "selected_story": None,
                 "ranked_candidates": [],
                 "human_approval_required": True,
+                "independent_verification_required": True,
                 "recommendation": (
-                    "No suitable story candidate was identified."
+                    "No suitable story candidate passed "
+                    "the relevance checks."
                 ),
                 "source_material": articles
             }
 
-        # Step 3: Collect optional Google Trends data.
         trends = get_google_trends_data(
             candidates,
             request.trend_geo.upper()
         )
 
-        # Step 4: Score and rank candidates.
         ranked_candidates = rank_candidates(
             candidates,
             trends,
@@ -1153,7 +1287,6 @@ def research_trends(request: ResearchRequest):
 
         winner = ranked_candidates[0]
 
-        # Step 5: Check whether the research is sufficient.
         assessment = assess_winner(
             winner,
             len(ranked_candidates)
@@ -1177,6 +1310,7 @@ def research_trends(request: ResearchRequest):
             status = "completed"
             selected_story = winner
             selected_category = winner["category"]
+
             recommendation = (
                 "A research candidate passed the minimum "
                 "research-quality checks. It still requires "
@@ -1186,6 +1320,7 @@ def research_trends(request: ResearchRequest):
             status = "RESEARCH_INSUFFICIENT"
             selected_story = None
             selected_category = None
+
             recommendation = (
                 "No story passed all minimum research-quality "
                 "checks. Review the ranked candidates or run "
@@ -1205,9 +1340,10 @@ def research_trends(request: ResearchRequest):
             "category_article_counts": category_counts,
             "articles_found": len(articles),
             "ai_analysis_strategy": (
-                "One compact JSON-mode request per category, "
-                "up to two candidates per category, with one "
-                "retry for invalid JSON."
+                "Strict category relevance filtering, "
+                "promotional-content exclusion, compact AI "
+                "analysis, duplicate candidate removal and "
+                "minimum research-quality checks."
             ),
             "story_candidates_found": len(ranked_candidates),
             "minimum_candidates_required": MIN_STORY_CANDIDATES,
@@ -1236,9 +1372,11 @@ def research_trends(request: ResearchRequest):
                 "Candidates were compared using available search "
                 "interest, article coverage, identifiable publisher "
                 "diversity, freshness and editorial potential. "
-                "Insufficient research is not treated as a successful "
-                "recommendation. Independent fact verification is "
-                "not performed by this agent."
+                "Promotional and irrelevant articles are filtered "
+                "before AI analysis. Insufficient research is not "
+                "treated as a successful recommendation. "
+                "Independent fact verification is not performed "
+                "by this agent."
             ),
             "ranked_candidates": ranked_candidates,
             "human_approval_required": True,
