@@ -251,6 +251,105 @@ def test_gemini_native_connection():
 
 
 
+
+def test_gemini_model_access():
+    """Read-only check that the Gemini key can access the configured model."""
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        return {
+            "status": "not_configured",
+            "provider": "Gemini",
+            "message": "GEMINI_API_KEY is not configured on the backend.",
+        }
+
+    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+    timeout = float(os.getenv("GEMINI_MODEL_TEST_TIMEOUT_SECONDS", "15"))
+    endpoint = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{quote(model, safe='')}"
+    )
+    request = Request(
+        endpoint,
+        headers={
+            "x-goog-api-key": api_key,
+            "User-Agent": "KICKTALE-model-access-diagnostic",
+        },
+        method="GET",
+    )
+    started_at = time.monotonic()
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw_body = response.read().decode("utf-8", errors="replace")
+            data = json.loads(raw_body) if raw_body else {}
+            methods = data.get("supportedGenerationMethods", [])
+            return {
+                "status": "ok",
+                "provider": "Gemini",
+                "check": "read_only_model_access",
+                "model": model,
+                "latency_seconds": round(time.monotonic() - started_at, 2),
+                "http_status": getattr(response, "status", 200),
+                "model_name": data.get("name"),
+                "display_name": data.get("displayName"),
+                "supported_generation_methods": methods,
+                "generate_content_available": "generateContent" in methods,
+            }
+    except HTTPError as error:
+        raw_body = error.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(raw_body)
+            details = parsed.get("error", {})
+            error_message = details.get("message") or raw_body
+            error_status = details.get("status")
+        except (json.JSONDecodeError, AttributeError):
+            error_message = raw_body or str(error)
+            error_status = None
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "check": "read_only_model_access",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": error.code,
+            "google_error_status": error_status,
+            "message": str(error_message).replace("\\n", " ")[:1000],
+        }
+    except (TimeoutError, socket.timeout) as error:
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "check": "read_only_model_access",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": None,
+            "error_type": type(error).__name__,
+            "message": "Timed out while checking model access with Google's API.",
+        }
+    except URLError as error:
+        reason = getattr(error, "reason", error)
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "check": "read_only_model_access",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": None,
+            "error_type": type(reason).__name__,
+            "message": str(reason).replace("\\n", " ")[:500],
+        }
+    except Exception as error:
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "check": "read_only_model_access",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": None,
+            "error_type": type(error).__name__,
+            "message": str(error).replace("\\n", " ")[:500],
+        }
+
+
 def test_google_network_connection():
     """Diagnose DNS, TCP, TLS, and HTTPS reachability to Google's API host."""
     host = "generativelanguage.googleapis.com"
