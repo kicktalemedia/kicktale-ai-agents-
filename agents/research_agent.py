@@ -82,9 +82,12 @@ CATEGORY_RULES = {
             "inscription", "prehistoric", "manuscript", "archaeological site",
             "excavated", "excavation site"],
         "queries": ["archaeological discovery ancient civilization",
-            "historical discovery new evidence ancient site"],
+            "historical discovery new evidence ancient site",
+            "archaeologists excavation newly discovered tomb inscription 2026",
+            "ancient artifact temple burial site excavation discovery"],
         "retry_queries": ["archaeologists discover ancient site",
-            "new archaeological discovery history"]
+            "new archaeological discovery history",
+            "museum university archaeology excavation announcement"]
     },
     "GHOST_AND_PARANORMAL": {
         "anchors": ["paranormal", "haunted", "haunting", "ghost",
@@ -117,9 +120,12 @@ CATEGORY_RULES = {
             "behaviour", "bandicoot", "panda", "whale", "dolphin",
             "wild population", "new species", "species discovery"],
         "queries": ["rare animal wildlife discovery research",
-            "unusual animal behavior scientific study"],
+            "unusual animal behavior scientific study",
+            "endangered species conservation new research population study",
+            "rare wildlife sighting documented research 2026"],
         "retry_queries": ["wildlife research new animal discovery",
-            "rare species animal scientific study"]
+            "rare species animal scientific study",
+            "newly documented animal behavior conservation study"]
     },
     "MYSTERIES": {
         "anchors": ["mystery", "mysterious", "unexplained", "unsolved",
@@ -139,9 +145,12 @@ CATEGORY_RULES = {
             "record", "human story", "rescued alive", "survived against",
             "survival story"],
         "queries": ["extraordinary true story survival real event",
-            "remarkable human story unusual real event"],
+            "remarkable human story unusual real event",
+            "remarkable rescue survival story verified local news 2026",
+            "unexpected human survival reunion rescue real incident"],
         "retry_queries": ["extraordinary real life survival story",
-            "remarkable true story unusual discovery"]
+            "remarkable true story unusual discovery",
+            "official documented rescue survival profile recent"]
     }
 }
 
@@ -748,10 +757,22 @@ def resolve_candidate_sources(candidates):
 
 def get_google_trends_data(candidates, geo=""):
     results = {}
+    diagnostics = {
+        "attempted_keywords": 0,
+        "successful_keywords": 0,
+        "empty_responses": 0,
+        "failed_keywords": 0,
+        "errors": []
+    }
     try:
         from pytrends.request import TrendReq
     except ImportError:
-        return {"available": False, "status": "pytrends is not installed", "results": results}
+        return {
+            "available": False,
+            "status": "provider_dependency_missing",
+            "diagnostics": diagnostics,
+            "results": results
+        }
 
     try:
         pytrends = TrendReq(hl="en-US", tz=0, timeout=(10, 25), retries=1, backoff_factor=0.2)
@@ -761,10 +782,12 @@ def get_google_trends_data(candidates, geo=""):
                 keyword = clean_text(candidate.get("topic", ""))[:80]
             if not keyword:
                 continue
+            diagnostics["attempted_keywords"] += 1
             try:
                 pytrends.build_payload(kw_list=[keyword, "news"], timeframe="now 7-d", geo=geo)
                 frame = pytrends.interest_over_time()
                 if frame is None or frame.empty or keyword not in frame.columns or "news" not in frame.columns:
+                    diagnostics["empty_responses"] += 1
                     continue
                 if "isPartial" in frame.columns:
                     frame = frame.drop(columns=["isPartial"])
@@ -777,6 +800,7 @@ def get_google_trends_data(candidates, geo=""):
                 keyword_earlier = float(earlier[keyword].mean()) if not earlier.empty else 0
                 anchor_earlier = float(earlier["news"].mean()) if not earlier.empty else 0
                 if anchor_recent <= 0:
+                    diagnostics["empty_responses"] += 1
                     continue
                 relative_interest = min(100, max(0, keyword_recent / anchor_recent * 100))
                 momentum = None
@@ -795,16 +819,35 @@ def get_google_trends_data(candidates, geo=""):
                     "geo": geo or "Worldwide",
                     "timeframe": "now 7-d"
                 }
+                diagnostics["successful_keywords"] += 1
             except Exception as error:
+                diagnostics["failed_keywords"] += 1
+                if len(diagnostics["errors"]) < 3:
+                    diagnostics["errors"].append(str(error)[:180])
                 print(f"Trend lookup failed for {keyword}: {error}")
+
+        if diagnostics["successful_keywords"]:
+            status = "available" if not diagnostics["failed_keywords"] else "partial_data"
+        elif diagnostics["failed_keywords"]:
+            status = "provider_request_failed"
+        elif diagnostics["attempted_keywords"] and diagnostics["empty_responses"] == diagnostics["attempted_keywords"]:
+            status = "no_search_interest_data"
+        else:
+            status = "no_usable_data"
         return {
             "available": bool(results),
-            "status": "Google Trends data collected" if results else "No usable Google Trends data returned",
+            "status": status,
+            "diagnostics": diagnostics,
             "results": results
         }
     except Exception as error:
-        print(f"Google Trends error: {error}")
-        return {"available": False, "status": str(error)[:250], "results": results}
+        diagnostics["errors"].append(str(error)[:180])
+        return {
+            "available": False,
+            "status": "provider_unavailable_or_rate_limited",
+            "diagnostics": diagnostics,
+            "results": results
+        }
 
 
 def calculate_candidate_metrics(candidate, trends):
