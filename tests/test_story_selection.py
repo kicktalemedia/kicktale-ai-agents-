@@ -29,8 +29,8 @@ def candidate(topic, editorial_score, articles, evidence="Moderate", verificatio
     }
 
 
-class ResearchFirstStorySelectionTests(unittest.TestCase):
-    def test_youtube_views_do_not_change_editorial_ranking(self):
+class AudienceAwareStorySelectionTests(unittest.TestCase):
+    def test_youtube_audience_performance_can_change_story_ranking(self):
         strongest_story = candidate(
             "Rare fossil discovery", 92, ["museum.edu", "science.org"]
         )
@@ -51,12 +51,13 @@ class ResearchFirstStorySelectionTests(unittest.TestCase):
 
         ranked = rank_candidates([popular_story, strongest_story], youtube_data)
 
-        self.assertEqual(ranked[0]["topic"], "Rare fossil discovery")
-        self.assertEqual(
-            ranked[0]["metrics"]["story_selection_score"], 92
+        self.assertEqual(ranked[0]["topic"], "Popular space topic")
+        self.assertGreater(
+            ranked[0]["metrics"]["audience_potential_score"],
+            ranked[1]["metrics"]["audience_potential_score"],
         )
 
-    def test_research_eligibility_precedes_editorial_score(self):
+    def test_research_availability_influences_score_without_hard_gate(self):
         weak_research = candidate(
             "Very interesting but poorly sourced", 99, ["single-source.example"]
         )
@@ -66,9 +67,10 @@ class ResearchFirstStorySelectionTests(unittest.TestCase):
 
         ranked = rank_candidates([weak_research, researched_story], {"results": {}})
 
-        self.assertEqual(ranked[0]["topic"], "Well-researched compelling story")
-        self.assertTrue(ranked[0]["metrics"]["research_eligible"])
-        self.assertFalse(ranked[1]["metrics"]["research_eligible"])
+        self.assertTrue(all(item["metrics"]["research_eligible"] for item in ranked))
+        self.assertTrue(all(item["metrics"]["research_availability_score"] >= 0 for item in ranked))
+        # The more interesting story can still win despite thinner research.
+        self.assertEqual(ranked[0]["topic"], "Very interesting but poorly sourced")
 
     def test_unknown_date_and_unresolved_links_are_advisories_not_selection_blocks(self):
         story = candidate(
@@ -79,9 +81,9 @@ class ResearchFirstStorySelectionTests(unittest.TestCase):
 
         self.assertTrue(assessment["sufficient"])
         self.assertTrue(assessment["advisories"])
-        self.assertIn("YouTube views", assessment["selection_basis"])
+        self.assertIn("YouTube audience potential", assessment["selection_basis"])
 
-    def test_weak_evidence_is_not_eligible_even_with_many_articles(self):
+    def test_weak_evidence_is_a_warning_not_an_automatic_disqualification(self):
         story = candidate(
             "Interesting but weakly supported", 95,
             ["source-one.example", "source-two.example", "source-three.example"],
@@ -89,8 +91,10 @@ class ResearchFirstStorySelectionTests(unittest.TestCase):
         )
         ranked = rank_candidates([story], {"results": {}})
 
-        self.assertFalse(ranked[0]["metrics"]["research_eligible"])
-        self.assertFalse(assess_winner(ranked[0], candidate_count=3)["sufficient"])
+        self.assertTrue(ranked[0]["metrics"]["research_eligible"])
+        assessment = assess_winner(ranked[0], candidate_count=3)
+        self.assertTrue(assessment["sufficient"])
+        self.assertTrue(any("weak" in item.lower() for item in assessment["advisories"]))
 
 
 if __name__ == "__main__":
