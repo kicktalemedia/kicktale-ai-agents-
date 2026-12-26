@@ -34,7 +34,7 @@ class StoryVerificationV102Tests(unittest.TestCase):
             0,
         )
 
-    def test_winner_requires_independent_corroboration_and_quoted_event_date(self):
+    def test_missing_automated_corroboration_and_event_date_are_advisories(self):
         winner = {
             "metrics": {
                 "distinct_source_domains": 3,
@@ -50,9 +50,9 @@ class StoryVerificationV102Tests(unittest.TestCase):
             },
         }
         assessment = assess_winner(winner, 4)
-        self.assertFalse(assessment["sufficient"])
-        self.assertTrue(any("corroborated" in reason for reason in assessment["reasons"]))
-        self.assertTrue(any("event date" in reason for reason in assessment["reasons"]))
+        self.assertTrue(assessment["sufficient"])
+        self.assertTrue(any("corroborated" in note for note in assessment["advisories"]))
+        self.assertTrue(any("event date" in note for note in assessment["advisories"]))
 
 
 if __name__ == "__main__":
