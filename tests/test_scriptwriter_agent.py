@@ -160,6 +160,31 @@ class ScriptwriterAgentTests(unittest.TestCase):
     def test_empty_verification_report_produces_no_verified_facts(self):
         self.assertEqual(extract_verified_evidence("No report supplied"), [])
 
+    def test_write_script_quality_gate_rejects_fewer_than_three_verified_facts(self):
+        from fastapi import HTTPException
+        from agents.scriptwriter_agent import write_script
+
+        with self.assertRaises(HTTPException) as context:
+            write_script(make_request())
+        self.assertEqual(context.exception.status_code, 422)
+        self.assertEqual(context.exception.detail["code"], "INSUFFICIENT_VERIFIED_EVIDENCE")
+        self.assertEqual(context.exception.detail["minimum_required"], 3)
+
+    def test_quality_gate_accepts_three_quote_validated_facts(self):
+        report = {
+            "evidence_facts": [
+                {
+                    "fact": f"Verified fact number {i}.",
+                    "verbatim_quote": f"exact supporting quotation number {i}",
+                    "supporting_urls": [f"https://example{i}.edu/article"],
+                    "classification": "REPORTED"
+                }
+                for i in range(1, 4)
+            ]
+        }
+        facts = extract_verified_evidence(json.dumps(report))
+        self.assertEqual(len(facts), 3)
+
     def test_extract_json_accepts_fenced_response(self):
         payload = {"shorts": {}, "long_form": {}}
         self.assertEqual(
