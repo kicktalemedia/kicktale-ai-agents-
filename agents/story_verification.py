@@ -130,13 +130,30 @@ def _primary_source(domain):
     )
 
 
+def _candidate_topic_words(candidate):
+    """Collect distinctive story identifiers from the full research candidate."""
+    values = []
+    for field in (
+        "topic", "trend_keyword", "suggested_title", "headline",
+        "story_summary", "summary", "supported_claims", "claims_to_verify",
+    ):
+        value = candidate.get(field)
+        if isinstance(value, list):
+            values.extend(_clean(item) for item in value)
+        elif value:
+            values.append(_clean(value))
+    words = set(re.findall(r"[a-z0-9]{3,}", " ".join(values).lower()))
+    return words - GENERIC_TOPIC_WORDS
+
+
 def _topic_match(candidate, title):
-    topic = _clean(candidate.get("topic") or candidate.get("trend_keyword")).lower()
-    words = set(re.findall(r"[a-z0-9]{3,}", topic))
-    words -= GENERIC_TOPIC_WORDS
+    # Candidate topics are sometimes editorial headlines while publisher
+    # headlines use a different wording. Match against all researched story
+    # identifiers and the readable article body, not only candidate["topic"].
+    words = _candidate_topic_words(candidate)
     title_words = set(re.findall(r"[a-z0-9]{3,}", _clean(title).lower()))
     shared = words.intersection(title_words)
-    return len(shared) >= 1 and len(words) >= 1
+    return bool(shared)
 
 
 def _build_prompt(candidate, sources):
