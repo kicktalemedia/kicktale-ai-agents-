@@ -1717,7 +1717,8 @@ def calculate_candidate_metrics(candidate, youtube_data):
             "publisher": a["source"],
             "domain": a["source_domain"],
             "url": a.get("direct_url") or a.get("url", ""),
-            "url_resolution_status": a.get("url_resolution_status", "unknown")
+            "url_resolution_status": a.get("url_resolution_status", "unknown"),
+            "source_origin": a.get("source_origin", "research_feed")
         }
         for a in related_articles
     ]
