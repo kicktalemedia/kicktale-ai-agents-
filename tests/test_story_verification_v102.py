@@ -30,7 +30,7 @@ class StoryVerificationV102Tests(unittest.TestCase):
                 "source": "Example Archaeology",
             }],
         }
-        with patch("agents.story_verification._safe_fetch", return_value=None):
+        with patch("agents.story_verification._safe_fetch_detailed", return_value=(None, "publisher_blocked_http_403")):
             with patch("agents.story_verification._search_news", return_value=[]):
                 result = verify_story_candidate(
                     candidate,
@@ -40,6 +40,7 @@ class StoryVerificationV102Tests(unittest.TestCase):
         diagnostics = result["source_collection_diagnostics"]
         self.assertEqual(diagnostics["candidate_sources_attempted"], 1)
         self.assertEqual(diagnostics["rejection_counts"]["fetch_failed_or_unreadable"], 1)
+        self.assertEqual(diagnostics["source_attempts"][0]["detail"], "publisher_blocked_http_403")
         self.assertEqual(diagnostics["source_attempts"][0]["status"], "fetch_failed_or_unreadable")
 
     def test_selected_candidate_sources_are_inspected_before_supplemental_search(self):
@@ -75,7 +76,7 @@ class StoryVerificationV102Tests(unittest.TestCase):
             ],
             "overall_notes": "Three exact facts were extracted from the selected candidate source.",
         }
-        with patch("agents.story_verification._safe_fetch", return_value=page):
+        with patch("agents.story_verification._safe_fetch_detailed", return_value=(page, "inspected")):
             with patch("agents.story_verification._search_news", return_value=[]):
                 result = verify_story_candidate(
                     candidate, object(), lambda url: (url, "example.org", False),

@@ -59,45 +59,95 @@ def _is_public_host(host):
         return False
 
 
-def _safe_fetch(url):
-    """Fetch public HTML and validate every redirect destination."""
+def _safe_fetch_detailed(url):
+    """Fetch a public publisher page and return a precise, safe failure reason."""
     current = url
-    for _ in range(MAX_REDIRECTS + 1):
+    for redirect_number in range(MAX_REDIRECTS + 1):
         parsed = urlparse(current)
-        if parsed.scheme not in {"http", "https"} or not _is_public_host(parsed.hostname):
-            return None
+        if parsed.scheme not in {"http", "https"}:
+            return None, "unsupported_url_scheme"
+        if not _is_public_host(parsed.hostname):
+            return None, "host_dns_or_public_ip_check_failed"
         try:
             response = requests.get(
                 current,
-                headers={"User-Agent": USER_AGENT},
-                timeout=PAGE_TIMEOUT,
+                headers={
+                    "User-Agent": (
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                        "AppleWebKit/537.36 (KHTML, like Gecko) "
+                        "Chrome/131.0.0.0 Safari/537.36"
+                    ),
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "en-US,en;q=0.9",
+                    "Cache-Control": "no-cache",
+                },
+                timeout=(5, 12),
                 allow_redirects=False,
             )
+        except requests.Timeout:
+            return None, "request_timeout"
+        except requests.SSLError:
+            return None, "tls_error"
+        except requests.ConnectionError:
+            return None, "connection_error"
         except requests.RequestException:
-            return None
+            return None, "request_error"
+
         if response.status_code in {301, 302, 303, 307, 308}:
             location = response.headers.get("Location")
             if not location:
-                return None
+                return None, "redirect_missing_location"
+            if redirect_number >= MAX_REDIRECTS:
+                return None, "too_many_redirects"
             current = urljoin(current, location)
             continue
+        if response.status_code in {401, 403, 407, 429}:
+            return None, f"publisher_blocked_http_{response.status_code}"
         if response.status_code != 200:
-            return None
-        if "text/html" not in response.headers.get("Content-Type", "").lower():
-            return None
+            return None, f"http_{response.status_code}"
+
+        content_type = response.headers.get("Content-Type", "").lower()
+        sample = response.text[:500].lower()
+        looks_html = "<html" in sample or "<!doctype html" in sample
+        if "html" not in content_type and not looks_html:
+            return None, "not_html_content"
+
         soup = BeautifulSoup(response.text, "html.parser")
-        for node in soup(["script", "style", "nav", "footer", "header", "aside", "form"]):
+        for node in soup(["script", "style", "nav", "footer", "header", "aside", "form", "noscript"]):
             node.decompose()
+
         title = _clean(soup.title.get_text(" ", strip=True)) if soup.title else ""
-        paragraphs = [_clean(p.get_text(" ", strip=True)) for p in soup.find_all("p")]
-        body = " ".join(p for p in paragraphs if len(p) >= 45)
-        if not body:
+        article = soup.find("article") or soup.find("main")
+        roots = [article] if article else []
+        roots.extend(soup.find_all("p"))
+        paragraphs = []
+        seen = set()
+        for root in roots:
+            if root is None:
+                continue
+            for paragraph in ([root] if root.name == "p" else root.find_all("p")):
+                text = _clean(paragraph.get_text(" ", strip=True))
+                if len(text) >= 35 and text not in seen:
+                    seen.add(text)
+                    paragraphs.append(text)
+        body = " ".join(paragraphs)
+        if len(body) < 120:
             body = _clean(soup.get_text(" ", strip=True))
         if len(body) < 120:
-            return None
-        return {"url": current, "domain": _domain(current), "title": title, "text": body[:MAX_PAGE_TEXT]}
-    return None
+            return None, "html_page_has_insufficient_readable_text"
+        return {
+            "url": current,
+            "domain": _domain(current),
+            "title": title,
+            "text": body[:MAX_PAGE_TEXT],
+        }, "inspected"
+    return None, "too_many_redirects"
 
+
+def _safe_fetch(url):
+    """Backward-compatible page-only wrapper used by existing callers and tests."""
+    page, _ = _safe_fetch_detailed(url)
+    return page
 
 def _search_news(query, days_back=90):
     url = (
@@ -222,7 +272,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
     search_diagnostics = []
     rejection_counts = {}
 
-    def record(status, url="", publisher="", title="", domain="", stage="candidate_source"):
+    def record(status, url="", publisher="", title="", domain="", stage="candidate_source", detail=""):
         if status not in {"inspected"}:
             rejection_counts[status] = rejection_counts.get(status, 0) + 1
         source_attempts.append({
@@ -232,6 +282,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "title": _clean(title),
             "url": url,
             "domain": domain,
+            "detail": detail,
         })
 
     def diagnostics():
@@ -271,9 +322,9 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
                 record("redirect_unresolved", url=original_url, publisher=publisher)
                 continue
             direct_url = resolved_url
-        page = _safe_fetch(direct_url)
+        page, fetch_status = _safe_fetch_detailed(direct_url)
         if not page:
-            record("fetch_failed_or_unreadable", url=direct_url, publisher=publisher)
+            record("fetch_failed_or_unreadable", url=direct_url, publisher=publisher, detail=fetch_status)
             continue
         if not _topic_match(candidate, page["title"] + " " + page["text"][:1800]):
             record("topic_mismatch", url=page["url"], publisher=publisher, title=page["title"], domain=page["domain"])
@@ -307,9 +358,9 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
         if not resolved or not direct_url or "news.google.com" in direct_url:
             record("redirect_unresolved", url=item["url"], publisher=item.get("publisher"), title=item["title"], stage="supplemental_search")
             continue
-        page = _safe_fetch(direct_url)
+        page, fetch_status = _safe_fetch_detailed(direct_url)
         if not page:
-            record("fetch_failed_or_unreadable", url=direct_url, publisher=item.get("publisher"), title=item["title"], stage="supplemental_search")
+            record("fetch_failed_or_unreadable", url=direct_url, publisher=item.get("publisher"), title=item["title"], stage="supplemental_search", detail=fetch_status)
             continue
         if not _topic_match(candidate, page["title"] + " " + page["text"][:1800]):
             record("article_topic_mismatch", url=page["url"], publisher=item.get("publisher"), title=page["title"], domain=page["domain"], stage="supplemental_search")
