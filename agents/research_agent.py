@@ -27,7 +27,7 @@ from agents.story_selector_agent import StorySelectorRequest, select_stories
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "11.1.0"
+APP_VERSION = "11.2.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
