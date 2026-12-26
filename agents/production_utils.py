@@ -108,7 +108,7 @@ def extract_json_object(value):
         if in_string:
             if escaped:
                 escaped = False
-            elif char == "\\\\":
+            elif char == "\\":
                 escaped = True
             elif char == '"':
                 in_string = False
@@ -147,4 +147,4 @@ def create_json_completion(client, model, messages, temperature=0.2, max_tokens=
 
 
 def word_count(text):
-    return len(re.findall(r"\\b[\\w’'-]+\\b", str(text or "")))
+    return len(re.findall(r"\b[\w’'-]+\b", str(text or "")))
