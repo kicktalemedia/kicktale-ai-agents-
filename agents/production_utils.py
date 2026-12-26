@@ -2,6 +2,10 @@ import json
 import os
 import re
 import time
+import socket
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 from types import SimpleNamespace
 
 
@@ -131,6 +135,117 @@ def test_gemini_connection():
             "request_id": getattr(error, "request_id", None),
             "message": str(error).replace("\n", " ")[:500],
             "cause_type": type(error.__cause__).__name__ if error.__cause__ else None,
+        }
+
+
+def test_gemini_native_connection():
+    """Test Gemini through Google's native generateContent REST API, without Groq."""
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        return {
+            "status": "not_configured",
+            "provider": "Gemini",
+            "api": "native_generateContent",
+            "message": "GEMINI_API_KEY is not configured on the backend.",
+        }
+
+    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+    timeout = float(os.getenv("GEMINI_NATIVE_TEST_TIMEOUT_SECONDS", "45"))
+    endpoint = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{quote(model, safe='')}:generateContent"
+    )
+    payload = {
+        "contents": [
+            {"parts": [{"text": "Reply with exactly: OK"}]}
+        ],
+        "generationConfig": {"maxOutputTokens": 16},
+    }
+    request = Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="POST",
+    )
+    started_at = time.monotonic()
+
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            raw_body = response.read().decode("utf-8", errors="replace")
+            data = json.loads(raw_body) if raw_body else {}
+            candidates = data.get("candidates") or []
+            parts = (
+                candidates[0].get("content", {}).get("parts", [])
+                if candidates else []
+            )
+            answer = " ".join(
+                part.get("text", "") for part in parts if isinstance(part, dict)
+            ).strip()
+            return {
+                "status": "ok",
+                "provider": "Gemini",
+                "api": "native_generateContent",
+                "model": model,
+                "latency_seconds": round(time.monotonic() - started_at, 2),
+                "http_status": getattr(response, "status", 200),
+                "response": answer[:160],
+            }
+    except HTTPError as error:
+        raw_body = error.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(raw_body)
+            details = parsed.get("error", {})
+            error_message = details.get("message") or raw_body
+            error_status = details.get("status")
+        except (json.JSONDecodeError, AttributeError):
+            error_message = raw_body or str(error)
+            error_status = None
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "api": "native_generateContent",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": error.code,
+            "google_error_status": error_status,
+            "message": str(error_message).replace("\\n", " ")[:1000],
+        }
+    except (TimeoutError, socket.timeout) as error:
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "api": "native_generateContent",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": None,
+            "error_type": type(error).__name__,
+            "message": "Timed out waiting for Google's native Gemini API response.",
+        }
+    except URLError as error:
+        reason = getattr(error, "reason", error)
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "api": "native_generateContent",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": None,
+            "error_type": type(reason).__name__,
+            "message": str(reason).replace("\\n", " ")[:500],
+        }
+    except Exception as error:
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "api": "native_generateContent",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": None,
+            "error_type": type(error).__name__,
+            "message": str(error).replace("\\n", " ")[:500],
         }
 
 
