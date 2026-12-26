@@ -293,14 +293,17 @@ def resolve_article_url(url):
         )
         with urlopen(request, timeout=URL_RESOLVE_TIMEOUT) as response:
             final_url = response.geturl()
-            content_type = response.headers.get("Content-Type", "")
-            page_html = response.read(1_000_000).decode("utf-8", errors="ignore") if (
-                "html" in content_type.lower() or get_domain(final_url) == "unknown"
+            domain = get_domain(final_url)
+            if domain != "unknown":
+                return final_url, domain, True
+
+            headers = getattr(response, "headers", {})
+            content_type = headers.get("Content-Type", "") if hasattr(headers, "get") else ""
+            reader = getattr(response, "read", None)
+            page_html = reader(1_000_000).decode("utf-8", errors="ignore") if (
+                callable(reader) and ("html" in content_type.lower() or domain == "unknown")
             ) else ""
 
-        domain = get_domain(final_url)
-        if domain != "unknown":
-            return final_url, domain, True
 
         if page_html:
             publisher_url, publisher_domain = _publisher_urls_from_google_page(
