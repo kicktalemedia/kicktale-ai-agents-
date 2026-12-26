@@ -64,7 +64,9 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 - `POST /write-script` — create Shorts and long-form scripts.
 - `POST /plan-visuals` — create evidence-aware scene-by-scene visual direction.
 - `POST /find-stock-assets` — search general-purpose Pixabay images and video; no football-only filtering.
-- `POST /prepare-voiceover` — prepare narration segments, delivery directions, and pronunciation review notes. It does not synthesize audio.
+- `POST /prepare-voiceover` — prepare narration segments, delivery directions, and pronunciation review notes.
+- `GET /elevenlabs/voices` — list voices available to the configured ElevenLabs account.
+- `POST /generate-voiceover` — synthesize supplied narration through ElevenLabs and return a downloadable audio stream (MP3 by default). Requires an account voice ID and API credits.
 - `POST /plan-video-production` — create a timeline/editing manifest from scripts, visual plans, and asset candidates. It does not render a video.
 - `POST /quality-check` — run deterministic checks, with optional Groq editorial review. Publishing is never authorized by this endpoint.
 
@@ -75,13 +77,14 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 3. Send the relevant scenes to `/plan-visuals`.
 4. Search stock options with `/find-stock-assets`.
 5. Prepare narration with `/prepare-voiceover`.
+6. Choose an account voice using `/elevenlabs/voices`, then generate audio with `/generate-voiceover`.
 6. Build the edit timeline with `/plan-video-production`.
 7. Run `/quality-check` with the script, visual plan, and production plan.
 8. Review sources, licences, audio, and final export manually. Human approval is mandatory.
 
 ### Media agent boundaries
 
-The voiceover endpoint prepares a recording/TTS brief but does not create an audio file. The video production endpoint creates an editing manifest but does not render or export a video. Actual audio synthesis and video rendering require separate media providers or editing software. Stock search results are not licence clearance; always review the original source terms.
+The voiceover preparation endpoint creates a recording/TTS brief. The separate ElevenLabs generation endpoint creates audio and streams it back to the caller; this initial integration does not persist audio files to durable cloud storage. The video production endpoint creates an editing manifest but does not render or export a video. Actual audio synthesis and video rendering require separate media providers or editing software. Stock search results are not licence clearance; always review the original source terms.
 
 Research request:
 
