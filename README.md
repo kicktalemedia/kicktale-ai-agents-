@@ -9,12 +9,17 @@ Universal, YouTube-first story discovery and storytelling automation for KICKTAL
 1. Collect recent stories across seven editorial categories.
 2. Use Groq to identify specific, source-backed story candidates.
 3. Search YouTube for recent videos about the strongest candidates.
-4. Compare sampled video views, upload dates, channel coverage and a clearly labelled views-per-day proxy.
-5. Combine YouTube performance with news corroboration, publisher diversity, freshness and editorial potential.
-6. Keep the result as `RESEARCH_INSUFFICIENT` when required evidence is missing.
-7. Require independent verification and human approval before production or publishing.
+4. Filter YouTube results against the candidate's actual topic; exclude unrelated keyword matches.
+5. Require at least two relevant recent videos and use median views-per-day proxies to reduce viral-outlier bias.
+6. Match AI-selected candidates back to the cited article titles and summaries; reject unrelated source articles.
+7. Apply category-specific exclusions for celebrity gossip, funding notices, promotions and evergreen listicles.
+8. Combine demand evidence with news coverage, publisher diversity, freshness and editorial potential.
+9. Keep the result as `RESEARCH_INSUFFICIENT` when required evidence is missing.
+10. Require independent verification and human approval before production or publishing.
 
-YouTube metrics are public video-performance signals, **not keyword search volume, real-time view velocity, or a guarantee of future views**. The API sample is capped to control quota use.
+YouTube metrics are public video-performance signals, **not keyword search volume, real-time view velocity, or a guarantee of future views**. Only title-relevant videos count toward demand, and at least two relevant videos are required. The median views-per-day proxy reduces the influence of a single viral outlier. The API sample is capped to control quota use.
+
+Publisher-domain count is a coverage signal, not proof that sources are independent or claims are true. The research agent does not independently fact-check events; unknown event dates and unresolved publisher links keep the research status insufficient.
 
 ## Environment variables
 
