@@ -1489,13 +1489,23 @@ def assess_winner(winner, candidate_count):
     source_count = metrics["distinct_source_domains"]
     coverage_count = metrics["news_coverage_count"]
     evidence = winner.get("evidence_quality", "Weak")
-    reasons = list(metrics.get("research_eligibility_reasons", []))
+    reasons = []
     advisories = []
 
     if candidate_count < MIN_STORY_CANDIDATES:
         reasons.append(
             f"Only {candidate_count} candidates found; at least {MIN_STORY_CANDIDATES} are required."
         )
+    if coverage_count < MIN_WINNER_ARTICLES:
+        reasons.append(
+            f"At least {MIN_WINNER_ARTICLES} relevant articles are required."
+        )
+    if source_count < MIN_WINNER_SOURCES:
+        reasons.append(
+            f"At least {MIN_WINNER_SOURCES} identifiable publisher domains are required."
+        )
+    if evidence == "Weak":
+        reasons.append("AI assessed the available research evidence as weak.")
 
     if metrics.get("original_event_freshness") == "unknown":
         advisories.append("Original event date is unknown and should be checked during human review.")
