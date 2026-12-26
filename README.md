@@ -82,9 +82,9 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 4. Search stock options with `/find-stock-assets`.
 5. Prepare narration with `/prepare-voiceover`.
 6. Choose an account voice using `/elevenlabs/voices`, then generate audio with `/generate-voiceover`.
-6. Build the edit timeline with `/plan-video-production`.
-7. Run `/quality-check` with the script, visual plan, and production plan.
-8. Review sources, licences, audio, and final export manually. Human approval is mandatory.
+7. Build the edit timeline with `/plan-video-production`.
+8. Run `/quality-check` with the script, visual plan, and production plan.
+9. Review sources, licences, audio, and final export manually. Human approval is mandatory.
 
 ### Media agent boundaries
 
