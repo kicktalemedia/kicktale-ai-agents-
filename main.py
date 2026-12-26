@@ -1,4 +1,9 @@
-from fastapi import FastAPI
+import os
+import secrets
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from agents.research_agent import router as research_router
 from agents.verification_agent import router as verification_router
@@ -18,6 +23,46 @@ app = FastAPI(
     description="Universal, research-first storytelling and automated YouTube Shorts production system.",
     version=APP_VERSION,
 )
+
+# The dashboard is hosted separately as a Render Static Site. Restrict browser
+# origins with DASHBOARD_ORIGINS (comma-separated) after creating that service.
+allowed_origins = [
+    origin.strip()
+    for origin in os.getenv("DASHBOARD_ORIGINS", "*").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins or ["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-KICKTALE-DASHBOARD-KEY"],
+)
+
+PUBLIC_PATHS = {"/", "/health", "/docs", "/openapi.json", "/redoc"}
+
+
+@app.middleware("http")
+async def dashboard_access_guard(request: Request, call_next):
+    if request.method == "OPTIONS" or request.url.path in PUBLIC_PATHS:
+        return await call_next(request)
+
+    expected_key = os.getenv("DASHBOARD_ACCESS_KEY", "").strip()
+    if not expected_key:
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Dashboard API access is not configured. Set DASHBOARD_ACCESS_KEY in the backend environment."},
+        )
+
+    supplied_key = request.headers.get("X-KICKTALE-DASHBOARD-KEY", "")
+    if not secrets.compare_digest(supplied_key, expected_key):
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Invalid or missing KICKTALE dashboard access key."},
+        )
+
+    return await call_next(request)
+
 
 app.include_router(research_router)
 app.include_router(verification_router)
