@@ -677,7 +677,7 @@ def _same_story_candidate(left, right):
     ls, rs = _candidate_tokens(left), _candidate_tokens(right)
     shared = ls.intersection(rs)
     smaller = min(len(ls), len(rs))
-    return smaller >= 3 and len(shared) >= 3 and len(shared) / smaller >= 0.68
+    return smaller >= 3 and len(shared) >= 3 and len(shared) / smaller >= 0.40
 
 
 def remove_duplicate_candidates(candidates):
