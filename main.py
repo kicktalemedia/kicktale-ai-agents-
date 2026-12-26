@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from agents.production_utils import test_gemini_connection, test_gemini_native_connection, test_google_network_connection
+from agents.production_utils import test_gemini_connection, test_gemini_native_connection, test_gemini_model_access, test_google_network_connection
 from agents.research_agent import router as research_router
 from agents.verification_agent import router as verification_router
 from agents.story_selector_agent import router as story_selector_router
@@ -90,6 +90,7 @@ def home():
             "ai_provider_test": "/ai-provider-test",
             "ai_provider_native_test": "/ai-provider-native-test",
             "google_network_test": "/google-network-test",
+            "gemini_model_access_test": "/gemini-model-access-test",
             "verification": "/verify-story",
             "story_selector": "/select-stories",
             "scriptwriter": "/write-script",
@@ -137,3 +138,9 @@ def health():
         "video_renderer": "FFmpeg",
         "video_format": "YouTube Shorts only (9:16, 1080x1920)",
     }
+
+
+@app.post("/gemini-model-access-test")
+def gemini_model_access_test():
+    """Read-only check for Gemini API key and configured model access."""
+    return test_gemini_model_access()
