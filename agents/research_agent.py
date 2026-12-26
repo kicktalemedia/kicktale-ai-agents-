@@ -24,7 +24,7 @@ from agents.story_verification import verify_story_candidate
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "10.6.0"
+APP_VERSION = "10.7.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -42,6 +42,7 @@ MAX_CANDIDATES_PER_CATEGORY = 2
 
 REQUEST_DELAY_SECONDS = 1
 MAX_RATE_LIMIT_RETRIES = 3
+MAX_GROQ_RATE_LIMIT_WAIT_SECONDS = 120
 URL_RESOLVE_TIMEOUT = 5
 YOUTUBE_RESEARCH_MAX_CANDIDATES = 6
 YOUTUBE_LOOKBACK_DAYS = 30
@@ -655,6 +656,97 @@ Return no more than TWO candidates. Keep fields concise. JSON only.
     return system_prompt, user_prompt
 
 
+
+class GroqRateLimitStop(Exception):
+    """A rate limit that should be reported instead of retried blindly."""
+
+    def __init__(self, message, metadata=None):
+        super().__init__(message)
+        self.metadata = metadata or {}
+
+
+def _header_value(headers, name):
+    if not headers:
+        return None
+    try:
+        value = headers.get(name)
+        if value is None:
+            value = headers.get(name.lower())
+        return str(value).strip() if value is not None else None
+    except Exception:
+        return None
+
+
+def parse_groq_duration(value):
+    """Parse Groq reset values such as '7.66s', '2m59.56s', or '1h2m3s'."""
+    if value is None:
+        return None
+    raw = str(value).strip().lower()
+    try:
+        return max(0.0, float(raw))
+    except (TypeError, ValueError):
+        pass
+    matches = re.findall(r"([0-9]+(?:\\.[0-9]+)?)(h|m|s)", raw)
+    if not matches:
+        return None
+    total = 0.0
+    for amount, unit in matches:
+        multiplier = {"h": 3600, "m": 60, "s": 1}[unit]
+        total += float(amount) * multiplier
+    return total
+
+
+def extract_groq_rate_limit_headers(error):
+    """Extract documented rate-limit headers from a Groq SDK exception."""
+    response = getattr(error, "response", None)
+    headers = getattr(response, "headers", None) or getattr(error, "headers", None)
+    names = (
+        "retry-after",
+        "x-ratelimit-limit-requests",
+        "x-ratelimit-limit-tokens",
+        "x-ratelimit-remaining-requests",
+        "x-ratelimit-remaining-tokens",
+        "x-ratelimit-reset-requests",
+        "x-ratelimit-reset-tokens",
+    )
+    result = {name: _header_value(headers, name) for name in names}
+    return {key: value for key, value in result.items() if value is not None}
+
+
+def groq_rate_limit_wait_seconds(metadata, fallback_seconds):
+    """Choose the provider's retry delay, preferring Retry-After then token reset."""
+    retry_after = parse_groq_duration(metadata.get("retry-after"))
+    if retry_after is not None:
+        return max(1.0, retry_after)
+    try:
+        tokens_remaining = int(metadata.get("x-ratelimit-remaining-tokens", "-1"))
+    except (TypeError, ValueError):
+        tokens_remaining = -1
+    if tokens_remaining == 0:
+        token_reset = parse_groq_duration(metadata.get("x-ratelimit-reset-tokens"))
+        if token_reset is not None:
+            return max(1.0, token_reset)
+    return float(fallback_seconds)
+
+
+def _log_groq_rate_limit_headers(headers):
+    """Log quota telemetry only; never log request payloads or credentials."""
+    if not headers:
+        return
+    safe = {
+        key: headers[key] for key in (
+            "x-ratelimit-remaining-requests",
+            "x-ratelimit-limit-requests",
+            "x-ratelimit-reset-requests",
+            "x-ratelimit-remaining-tokens",
+            "x-ratelimit-limit-tokens",
+            "x-ratelimit-reset-tokens",
+        ) if key in headers
+    }
+    if safe:
+        print(f"Groq rate-limit telemetry: {json.dumps(safe, sort_keys=True)}")
+
+
 def request_ai_analysis(client, system_prompt, user_prompt):
     """Request valid JSON, recovering from truncation and Groq JSON-mode validation errors."""
     rate_limit_retries = 0
@@ -680,7 +772,29 @@ def request_ai_analysis(client, system_prompt, user_prompt):
             if rate_limit_retries == 0 and not retry_token_budget and json_mode:
                 time.sleep(REQUEST_DELAY_SECONDS)
 
-            response = client.chat.completions.create(**request_args)
+            completion_api = client.chat.completions
+            raw_api = getattr(completion_api, "with_raw_response", None)
+            if raw_api is not None and hasattr(raw_api, "create"):
+                raw_response = raw_api.create(**request_args)
+                response_headers = getattr(raw_response, "headers", None)
+                if response_headers:
+                    telemetry = {
+                        name: _header_value(response_headers, name)
+                        for name in (
+                            "x-ratelimit-limit-requests",
+                            "x-ratelimit-limit-tokens",
+                            "x-ratelimit-remaining-requests",
+                            "x-ratelimit-remaining-tokens",
+                            "x-ratelimit-reset-requests",
+                            "x-ratelimit-reset-tokens",
+                        )
+                    }
+                    _log_groq_rate_limit_headers({
+                        key: value for key, value in telemetry.items() if value is not None
+                    })
+                response = raw_response.parse()
+            else:
+                response = completion_api.create(**request_args)
             choice = response.choices[0]
             content = choice.message.content or ""
             print(f"Groq finish_reason={choice.finish_reason}")
@@ -707,14 +821,38 @@ def request_ai_analysis(client, system_prompt, user_prompt):
                     continue
                 raise
 
-        except RateLimitError:
+        except RateLimitError as error:
+            metadata = extract_groq_rate_limit_headers(error)
+            try:
+                requests_remaining = int(metadata.get("x-ratelimit-remaining-requests", "-1"))
+            except (TypeError, ValueError):
+                requests_remaining = -1
+
+            if requests_remaining == 0:
+                raise GroqRateLimitStop(
+                    "Groq daily request limit is exhausted. Wait for the request quota reset before running research again.",
+                    metadata
+                ) from error
+
             if rate_limit_retries >= MAX_RATE_LIMIT_RETRIES:
-                raise
-            wait_seconds = 20 * (2 ** rate_limit_retries)
+                raise GroqRateLimitStop(
+                    "Groq continued returning rate limits after the configured retries. Check the quota details and retry after the reset.",
+                    metadata
+                ) from error
+
+            fallback_wait = 20 * (2 ** rate_limit_retries)
+            wait_seconds = groq_rate_limit_wait_seconds(metadata, fallback_wait)
+            if wait_seconds > MAX_GROQ_RATE_LIMIT_WAIT_SECONDS:
+                raise GroqRateLimitStop(
+                    "Groq requested a long rate-limit wait. KICKTALE stopped instead of keeping the research request open; retry after the reported reset.",
+                    metadata
+                ) from error
+
             rate_limit_retries += 1
             print(
-                f"Groq rate limit. Waiting {wait_seconds}s before retry "
-                f"{rate_limit_retries}."
+                f"Groq rate limit. Waiting {wait_seconds:.1f}s before retry "
+                f"{rate_limit_retries}/{MAX_RATE_LIMIT_RETRIES}. "
+                f"Quota headers: {json.dumps(metadata, sort_keys=True)}"
             )
             time.sleep(wait_seconds)
 
@@ -881,7 +1019,7 @@ def discover_story_candidates(client, articles):
             results = analyze_one_category(client, category_key, category_articles)
             candidates.extend(results)
             print(f"{category_key}: {len(results)} candidate(s)")
-        except RateLimitError:
+        except (RateLimitError, GroqRateLimitStop):
             raise
         except Exception as error:
             print(f"Analysis failed for {category_key}: {error}")
@@ -1702,11 +1840,28 @@ def research_trends(request: ResearchRequest):
             "source_material": articles
         }
 
-    except RateLimitError as error:
-        print(f"Groq rate limit: {error}")
+    except GroqRateLimitStop as error:
+        print(f"Groq rate limit stop: {error}; headers={json.dumps(error.metadata, sort_keys=True)}")
         raise HTTPException(
             status_code=429,
-            detail="Groq rate limit reached after retries. Wait before running research again."
+            detail={
+                "message": str(error),
+                "provider": "Groq",
+                "rate_limit_headers": error.metadata,
+                "retry_guidance": "Check the Groq limits page and retry after the indicated reset."
+            }
+        )
+    except RateLimitError as error:
+        metadata = extract_groq_rate_limit_headers(error)
+        print(f"Groq rate limit: {error}; headers={json.dumps(metadata, sort_keys=True)}")
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "message": "Groq rate limit reached. Check the returned quota headers before retrying.",
+                "provider": "Groq",
+                "rate_limit_headers": metadata,
+                "retry_guidance": "Wait for the token or request quota reset shown in the headers."
+            }
         )
     except HTTPException:
         raise
