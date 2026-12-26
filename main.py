@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from agents.production_utils import test_gemini_connection
+from agents.production_utils import test_gemini_connection, test_gemini_native_connection
 from agents.research_agent import router as research_router
 from agents.verification_agent import router as verification_router
 from agents.story_selector_agent import router as story_selector_router
@@ -17,7 +17,7 @@ from agents.video_production_agent import router as video_production_router
 from agents.quality_control_agent import router as quality_control_router
 from agents.shorts_renderer_agent import router as shorts_renderer_router
 
-APP_VERSION = "11.2.0"
+APP_VERSION = "11.3.0"
 
 app = FastAPI(
     title="KICKTALE AI Agents",
@@ -88,6 +88,7 @@ def home():
         "agents": {
             "research": "/research-trends",
             "ai_provider_test": "/ai-provider-test",
+            "ai_provider_native_test": "/ai-provider-native-test",
             "verification": "/verify-story",
             "story_selector": "/select-stories",
             "scriptwriter": "/write-script",
@@ -111,6 +112,12 @@ def home():
 def ai_provider_test():
     """Test Gemini directly; this endpoint deliberately does not use Groq fallback."""
     return test_gemini_connection()
+
+
+@app.post("/ai-provider-native-test")
+def ai_provider_native_test():
+    """Test Gemini using Google's native REST API, without Groq fallback."""
+    return test_gemini_native_connection()
 
 
 @app.get("/health")
