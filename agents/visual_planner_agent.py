@@ -36,7 +36,7 @@ def validate_visual_plan(data, request):
         if not isinstance(item, dict):
             continue
         try:
-            number = int(item.get("scene_number", 0))
+            number = int(item.get("scene_number", item.get("chapter_number", 0)))
         except (TypeError, ValueError):
             continue
         if number < 1 or number > len(request.scenes) or number in by_scene:
