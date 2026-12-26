@@ -229,31 +229,68 @@ def is_promotional(article):
     return any(normalize_text(term) in text for term in PROMOTION_TERMS)
 
 
+# Strong, category-specific signals. Generic words such as "study",
+# "discovery", "scientist", "history" and "technology" are deliberately excluded.
+CATEGORY_STRONG_SIGNALS = {
+    "AI_AND_TECHNOLOGY": [
+        "artificial intelligence", "machine learning", "robot", "robotics",
+        "semiconductor", "quantum", "cybersecurity", "supercomputing",
+        "data center", "data centre", "neural network", "large language model",
+        "computer vision", "algorithm", "chip"
+    ],
+    "HISTORY": [
+        "archaeology", "archaeologist", "archaeological", "ancient", "roman",
+        "egyptian", "viking", "tomb", "inscription", "excavation",
+        "prehistoric", "medieval", "manuscript", "civilization", "civilisation"
+    ],
+    "GHOST_AND_PARANORMAL": [
+        "paranormal", "haunted", "haunting", "ghost", "apparition",
+        "poltergeist", "supernatural", "ghost hunter", "ghost hunters"
+    ],
+    "SCIENCE_AND_SPACE": [
+        "nasa", "esa", "astronomy", "astronomer", "planet", "star", "galaxy",
+        "universe", "telescope", "physics", "biology", "chemistry", "fossil",
+        "climate", "observatory", "space agency", "space telescope",
+        "peer reviewed", "scientific journal"
+    ],
+    "NATURE_AND_ANIMALS": [
+        "wildlife", "animal", "animals", "species", "mammal", "bird",
+        "reptile", "whale", "dolphin", "panda", "bandicoot", "tiger",
+        "sawfish", "flying fox", "endangered", "conservation", "habitat",
+        "ecosystem", "migration"
+    ],
+    "MYSTERIES": [
+        "mystery", "mysterious", "unexplained", "unsolved", "unidentified",
+        "enigma", "missing person", "cold case", "unknown fate",
+        "strange disappearance", "hidden identity"
+    ],
+    "UNBELIEVABLE_REAL_STORIES": [
+        "survived", "survival", "rescued", "rescue", "against all odds",
+        "miracle", "stranded", "reunited", "missing person",
+        "second chance", "life saving", "survival story"
+    ]
+}
+
+
+def _signal_matches(text, signals):
+    """Return distinct meaningful signals found as complete words/phrases."""
+    normalized = normalize_text(text)
+    matches = set()
+    for signal in signals:
+        phrase = normalize_text(signal)
+        if phrase and re.search(r"\\b" + re.escape(phrase) + r"\\b", normalized):
+            matches.add(phrase)
+    return matches
+
+
 def category_relevance(article, category_key):
-    """Require a meaningful title match or multiple independent summary signals."""
-    rules = CATEGORY_RULES[category_key]
-    title = normalize_text(article.get("title", ""))
-    summary = normalize_text(article.get("summary", ""))
-    title_text = f" {title} "
-    summary_text = f" {summary} "
-
-    title_matches = {
-        normalize_text(term).strip()
-        for term in rules["anchors"]
-        if f" {normalize_text(term).strip()} " in title_text
-    }
-    summary_matches = {
-        normalize_text(term).strip()
-        for term in rules["anchors"]
-        if f" {normalize_text(term).strip()} " in summary_text
-    }
-
-    # A single vague word in an article description is not enough to classify it.
+    """Require one strong title signal or two strong summary signals."""
+    signals = CATEGORY_STRONG_SIGNALS[category_key]
+    title_matches = _signal_matches(article.get("title", ""), signals)
     if title_matches:
         return True
-    if len(summary_matches) >= 2:
-        return True
-    return False
+    summary_matches = _signal_matches(article.get("summary", ""), signals)
+    return len(summary_matches) >= 2
 
 
 def is_duplicate(article, existing):
