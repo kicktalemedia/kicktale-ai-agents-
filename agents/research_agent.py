@@ -21,11 +21,12 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from agents.story_verification import verify_story_candidate
+from agents.story_selector_agent import StorySelectorRequest, select_stories
 
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "10.7.0"
+APP_VERSION = "11.1.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -1781,6 +1782,108 @@ def assess_winner(winner, candidate_count):
         )
     }
 
+
+def build_story_selector_reports(ranked_candidates):
+    """Build compact, traceable inputs for the dedicated editorial selector."""
+    research_items = []
+    verification_items = []
+    metric_fields = (
+        "story_selection_score", "story_potential_score",
+        "audience_potential_score", "audience_score_basis",
+        "research_availability_score", "news_coverage_count",
+        "distinct_source_domains", "source_domains",
+        "independent_verification_status", "original_event_date",
+        "original_event_freshness", "youtube_median_engagement_rate_pct",
+        "youtube_demand_score"
+    )
+    youtube_fields = (
+        "available", "status", "sampled_video_count",
+        "relevant_video_count", "median_views_per_day_proxy",
+        "median_engagement_rate_pct", "demand_score"
+    )
+    for index, candidate in enumerate(ranked_candidates, start=1):
+        reference = f"candidate_{index}"
+        candidate["candidate_reference"] = reference
+        metrics = candidate.get("metrics", {})
+        youtube = metrics.get("youtube_demand", {})
+        research_items.append({
+            "candidate_reference": reference,
+            "headline": candidate.get("suggested_title") or candidate.get("topic"),
+            "topic": candidate.get("topic"),
+            "category": candidate.get("category"),
+            "summary": candidate.get("summary") or candidate.get("story_summary"),
+            "editorial_potential_score": candidate.get("editorial_potential_score"),
+            "evidence_quality": candidate.get("evidence_quality"),
+            "metrics": {key: metrics.get(key) for key in metric_fields if key in metrics},
+            "youtube_metrics": {key: youtube.get(key) for key in youtube_fields if key in youtube},
+            "sources": candidate.get("source_publishers", [])[:6],
+        })
+        verification_items.append({
+            "candidate_reference": reference,
+            "headline": candidate.get("suggested_title") or candidate.get("topic"),
+            "verification": candidate.get("independent_verification", {}),
+            "verification_status": candidate.get("verification_status"),
+            "event_date_research_status": candidate.get("event_date_research_status"),
+            "publisher_link_quality": candidate.get("publisher_link_quality"),
+            "source_corroboration_status": candidate.get("source_corroboration_status"),
+            "evidence_quality": candidate.get("evidence_quality"),
+        })
+    research_report = json.dumps({
+        "selection_instruction": "Choose exactly one candidate_reference from this list; do not invent a candidate.",
+        "candidates": research_items,
+    }, ensure_ascii=False, default=str)
+    verification_report = json.dumps({
+        "verification_note": "Automated verification is an evidence-assessment aid, not proof. Preserve warnings and uncertainty.",
+        "candidate_verification": verification_items,
+    }, ensure_ascii=False, default=str)
+    return research_report[:30000], verification_report[:20000]
+
+
+def match_selected_candidate(ranked_candidates, selected_editorial_story):
+    """Only accept a selector result that points to an actual researched candidate."""
+    if not isinstance(selected_editorial_story, dict):
+        return None
+    reference = str(selected_editorial_story.get("candidate_reference", "")).strip()
+    if not reference:
+        return None
+    return next(
+        (candidate for candidate in ranked_candidates
+         if candidate.get("candidate_reference") == reference),
+        None
+    )
+
+
+def run_dedicated_story_selection(ranked_candidates):
+    """Call the dedicated Story Selector Agent and bind its decision to source data."""
+    research_report, verification_report = build_story_selector_reports(ranked_candidates)
+    response = select_stories(StorySelectorRequest(
+        research_report=research_report,
+        verification_report=verification_report,
+        number_of_stories=1,
+    ))
+    selection = response.get("selection", {})
+    selected_stories = selection.get("selected_stories", [])
+    if not selected_stories:
+        raise ValueError("Story Selector Agent returned no selected story.")
+    editorial_story = selected_stories[0]
+    candidate = match_selected_candidate(ranked_candidates, editorial_story)
+    if candidate is None:
+        raise ValueError(
+            "Story Selector Agent did not return a valid candidate_reference; no story was selected."
+        )
+    return candidate, {
+        "agent": response.get("agent", "Universal Story Selector Agent"),
+        "version": response.get("version"),
+        "status": response.get("status"),
+        "stories_requested": 1,
+        "stories_selected": 1,
+        "selected_candidate_reference": candidate["candidate_reference"],
+        "selected_editorial_story": editorial_story,
+        "selection": selection,
+        "human_approval_required": True,
+    }
+
+
 @router.post("/research-trends")
 def research_trends(request: ResearchRequest):
     api_key = os.getenv("GROQ_API_KEY")
@@ -1835,17 +1938,35 @@ def research_trends(request: ResearchRequest):
         verify_candidate_sources(candidates, client)
         youtube_data = get_youtube_demand_data(candidates)
         ranked_candidates = rank_candidates(candidates, youtube_data)
-        winner = ranked_candidates[0]
-        assessment = assess_winner(winner, len(ranked_candidates))
-
-        status = "completed"
-        selected_story = winner
-        selected_category = winner["category"]
-        recommendation = (
-            "The AI selected the highest overall story opportunity using storytelling interest, "
-            "YouTube audience potential and research availability. Review the evidence advisories "
-            "and approve the story before production."
-        )
+        selected_story = None
+        selected_category = None
+        story_selection_agent = None
+        selection_error = None
+        try:
+            selected_story, story_selection_agent = run_dedicated_story_selection(ranked_candidates)
+            selected_category = selected_story["category"]
+            assessment = assess_winner(selected_story, len(ranked_candidates))
+            status = "completed"
+            recommendation = (
+                "The dedicated Story Selector Agent selected one story using the agreed 40/35/25 "
+                "editorial framework. Review its evidence warnings and approve the story before production."
+            )
+        except HTTPException as error:
+            selection_error = str(error.detail)
+            assessment = None
+            status = "STORY_SELECTION_FAILED"
+            recommendation = (
+                "Research completed, but the dedicated Story Selector Agent could not make a valid "
+                "selection. No story has been recommended; review the ranked candidates or retry selection."
+            )
+        except Exception as error:
+            selection_error = f"{type(error).__name__}: {error}"
+            assessment = None
+            status = "STORY_SELECTION_FAILED"
+            recommendation = (
+                "Research completed, but the dedicated Story Selector Agent could not make a valid "
+                "selection. No story has been recommended; review the ranked candidates or retry selection."
+            )
 
         print(f"Research status: {status}")
         return {
@@ -1877,14 +1998,14 @@ def research_trends(request: ResearchRequest):
             "selected_category": selected_category,
             "selected_category_name": CATEGORIES[selected_category]["name"] if selected_category else None,
             "selected_story": selected_story,
+            "story_selection_agent": story_selection_agent,
+            "story_selection_error": selection_error,
             "research_quality_assessment": assessment,
             "selection_explanation": (
-                "The AI selects the highest overall opportunity using a weighted score: 40% "
-                "storytelling interest, 35% YouTube audience potential (views and available likes/"
-                "comments engagement), and 25% research availability. Research quantity and source "
-                "diversity contribute to the research score; automated verification and event-date "
-                "gaps are shown as advisories rather than hard selection gates. Missing YouTube data "
-                "uses a neutral audience score rather than automatically disqualifying a candidate."
+                "The dedicated Story Selector Agent makes the final editorial choice from the researched "
+                "and ranked candidates using 40% storytelling interest, 35% YouTube audience potential, "
+                "and 25% research availability. Missing metrics and verification gaps remain visible "
+                "warnings; the selector must reference an actual candidate from this research run."
             ),
             "ranked_candidates": ranked_candidates,
             "human_approval_required": True,
