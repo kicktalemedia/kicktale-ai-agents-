@@ -10,11 +10,150 @@ import re
 import socket
 from datetime import datetime
 from urllib.parse import quote, urljoin, urlparse
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 
 import feedparser
 import requests
 from bs4 import BeautifulSoup
 from groq import RateLimitError
+
+
+
+
+def _gemini_grounded_sources(candidate):
+    """Ask Gemini to discover real web sources using Google Search grounding.
+
+    Only URLs returned in Google's grounding metadata are accepted. URLs merely
+    written in model prose are deliberately ignored.
+    """
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+    if not api_key:
+        return [], {
+            "provider": "Gemini Google Search",
+            "status": "not_configured",
+            "model": model,
+            "sources_returned": 0,
+            "detail": "GEMINI_API_KEY is not configured.",
+        }
+
+    topic = _clean(candidate.get("topic") or candidate.get("trend_keyword"))
+    headline = _clean(candidate.get("suggested_title"))
+    summary = _clean(candidate.get("story_summary") or candidate.get("summary"))
+    claims = candidate.get("supported_claims") or candidate.get("claims_to_verify") or []
+    prompt = f"""
+Research this exact KICKTALE story using Google Search.
+
+Story topic: {topic}
+Proposed headline: {headline}
+Story summary: {summary}
+Claims to investigate: {json.dumps(claims[:6], ensure_ascii=False)}
+
+Find up to 8 useful original web pages about this exact event. Prioritize:
+1. Original scientific papers, archaeological reports, museum or university pages.
+2. Government, space-agency, research-institution or official project announcements.
+3. Reputable independent news publishers reporting the same event.
+
+Return the source title, publisher and exact article URL for each source, plus
+which specific story details it may support. Do not invent URLs, article titles,
+quotes, dates or facts. Do not treat search snippets as verified evidence.
+If you cannot find reliable sources for this exact event, say so clearly.
+"""
+
+    endpoint = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{quote(model, safe='')}:generateContent"
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "tools": [{"google_search": {}}],
+        "generationConfig": {"maxOutputTokens": 1800},
+    }
+    request = Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
+        method="POST",
+    )
+
+    try:
+        with urlopen(request, timeout=45) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw else {}
+    except HTTPError as error:
+        try:
+            body = json.loads(error.read().decode("utf-8", errors="replace"))
+            detail = body.get("error", {}).get("message") or str(error)
+        except Exception:
+            detail = str(error)
+        return [], {
+            "provider": "Gemini Google Search",
+            "status": "request_failed",
+            "model": model,
+            "http_status": error.code,
+            "sources_returned": 0,
+            "detail": _clean(detail)[:400],
+        }
+    except Exception as error:
+        return [], {
+            "provider": "Gemini Google Search",
+            "status": "request_failed",
+            "model": model,
+            "error_type": type(error).__name__,
+            "sources_returned": 0,
+            "detail": _clean(str(error))[:300],
+        }
+
+    response_candidates = data.get("candidates") or []
+    first = response_candidates[0] if response_candidates else {}
+    grounding = first.get("groundingMetadata") or first.get("grounding_metadata") or {}
+    chunks = grounding.get("groundingChunks") or grounding.get("grounding_chunks") or []
+    sources = []
+    seen_urls = set()
+    for chunk in chunks:
+        if not isinstance(chunk, dict):
+            continue
+        web = chunk.get("web") or {}
+        url = str(web.get("uri") or web.get("url") or "").strip()
+        title = _clean(web.get("title") or "")
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            continue
+        if url in seen_urls:
+            continue
+        seen_urls.add(url)
+        domain = (parsed.hostname or "").lower().removeprefix("www.")
+        sources.append({
+            "title": title or domain,
+            "url": url,
+            "direct_url": url,
+            "publisher": domain,
+            "source": domain,
+            "domain": domain,
+            "source_domain": domain,
+            "source_origin": "gemini_google_search",
+        })
+        if len(sources) >= 8:
+            break
+
+    queries = grounding.get("webSearchQueries") or grounding.get("web_search_queries") or []
+    status = "sources_found" if sources else "no_grounded_sources"
+    return sources, {
+        "provider": "Gemini Google Search",
+        "status": status,
+        "model": model,
+        "sources_returned": len(sources),
+        "search_queries": [_clean(query) for query in queries[:8]],
+        "detail": (
+            "URLs were taken from Google's grounding metadata, not copied from ungrounded model text."
+            if sources else
+            "Gemini returned no Google Search grounding source URLs. Check model support, API access and grounding quota."
+        ),
+    }
 
 
 USER_AGENT = "Mozilla/5.0 (compatible; KICKTALEStoryResearch/10.2)"
@@ -266,13 +405,23 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
     claims = (candidate.get("supported_claims") or [])[:1]
     queries = [topic] + [_clean(claim) for claim in claims if _clean(claim)]
     inspected = []
-    candidate_sources = candidate.get("_related_articles", []) or []
+    original_candidate_sources = candidate.get("_related_articles", []) or []
+    gemini_sources, gemini_diagnostics = _gemini_grounded_sources(candidate)
+    candidate_sources = gemini_sources + original_candidate_sources
+    candidate["_related_articles"] = candidate_sources
     attempts = 0
     source_attempts = []
-    search_diagnostics = []
+    search_diagnostics = [{
+        "provider": "Gemini Google Search",
+        "query": topic,
+        "lookback_days": None,
+        "results_found": len(gemini_sources),
+        "status": gemini_diagnostics.get("status"),
+        "detail": gemini_diagnostics.get("detail"),
+    }]
     rejection_counts = {}
 
-    def record(status, url="", publisher="", title="", domain="", stage="candidate_source", detail=""):
+    def record(status, url="", publisher="", title="", domain="", stage="candidate_source", detail="", source_origin="research_feed"):
         if status not in {"inspected"}:
             rejection_counts[status] = rejection_counts.get(status, 0) + 1
         source_attempts.append({
@@ -283,6 +432,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "url": url,
             "domain": domain,
             "detail": detail,
+            "source_origin": source_origin,
         })
 
     def diagnostics():
@@ -290,6 +440,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "candidate_source_count": len(candidate_sources),
             "candidate_sources_attempted": sum(1 for item in source_attempts if item["stage"] == "candidate_source"),
             "search_queries": search_diagnostics,
+            "gemini_source_discovery": gemini_diagnostics,
             "search_results_found": sum(item["results_found"] for item in search_diagnostics),
             "supplemental_sources_attempted": sum(1 for item in source_attempts if item["stage"] == "supplemental_search"),
             "sources_inspected": len(inspected),
@@ -310,8 +461,9 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             continue
         original_url = _clean(item.get("direct_url") or item.get("url"))
         publisher = item.get("source") or item.get("publisher") or ""
+        source_origin = item.get("source_origin", "research_feed")
         if not original_url:
-            record("missing_url", publisher=publisher)
+            record("missing_url", publisher=publisher, source_origin=source_origin)
             continue
         attempts += 1
         direct_url = original_url
@@ -319,25 +471,25 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
         if original_host == "news.google.com" or original_host.endswith(".news.google.com"):
             resolved_url, _, resolved = resolver(original_url)
             if not resolved or not resolved_url or "news.google.com" in resolved_url:
-                record("redirect_unresolved", url=original_url, publisher=publisher)
+                record("redirect_unresolved", url=original_url, publisher=publisher, source_origin=source_origin)
                 continue
             direct_url = resolved_url
         page, fetch_status = _safe_fetch_detailed(direct_url)
         if not page:
-            record("fetch_failed_or_unreadable", url=direct_url, publisher=publisher, detail=fetch_status)
+            record("fetch_failed_or_unreadable", url=direct_url, publisher=publisher, detail=fetch_status, source_origin=source_origin)
             continue
         if not _topic_match(candidate, page["title"] + " " + page["text"][:1800]):
-            record("topic_mismatch", url=page["url"], publisher=publisher, title=page["title"], domain=page["domain"])
+            record("topic_mismatch", url=page["url"], publisher=publisher, title=page["title"], domain=page["domain"], source_origin=source_origin)
             continue
         if page["domain"] in {source["domain"] for source in inspected}:
-            record("duplicate_publisher_domain", url=page["url"], publisher=publisher, title=page["title"], domain=page["domain"])
+            record("duplicate_publisher_domain", url=page["url"], publisher=publisher, title=page["title"], domain=page["domain"], source_origin=source_origin)
             continue
         inspected.append({
             **page,
             "publisher": _clean(publisher or page["domain"]),
             "primary_source": _primary_source(page["domain"]),
         })
-        record("inspected", url=page["url"], publisher=publisher or page["domain"], title=page["title"], domain=page["domain"])
+        record("inspected", url=page["url"], publisher=publisher or page["domain"], title=page["title"], domain=page["domain"], source_origin=source_origin)
 
     # Search a one-year window for additional reporting, including older discoveries.
     found = {}
