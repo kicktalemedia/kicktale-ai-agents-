@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from agents.production_utils import test_gemini_connection, test_gemini_native_connection, test_gemini_model_access, test_google_network_connection, test_gemini_generation_smoke
+from agents.production_utils import test_gemini_connection, test_gemini_native_connection, test_gemini_model_access, test_google_network_connection, test_gemini_generation_smoke, test_gemini_stream_generation
 from agents.research_agent import router as research_router
 from agents.verification_agent import router as verification_router
 from agents.story_selector_agent import router as story_selector_router
@@ -17,7 +17,7 @@ from agents.video_production_agent import router as video_production_router
 from agents.quality_control_agent import router as quality_control_router
 from agents.shorts_renderer_agent import router as shorts_renderer_router
 
-APP_VERSION = "11.6.0"
+APP_VERSION = "11.7.0"
 
 app = FastAPI(
     title="KICKTALE AI Agents",
@@ -92,6 +92,7 @@ def home():
             "google_network_test": "/google-network-test",
             "gemini_model_access_test": "/gemini-model-access-test",
             "gemini_generation_smoke_test": "/gemini-generation-smoke-test",
+            "gemini_stream_generation_test": "/gemini-stream-generation-test",
             "gemini_hydrogen_generation_test": "/gemini-hydrogen-generation-test",
             "verification": "/verify-story",
             "story_selector": "/select-stories",
@@ -152,6 +153,12 @@ def gemini_model_access_test():
 def gemini_generation_smoke_test():
     """Send a tiny native Gemini generation request for diagnostics."""
     return test_gemini_generation_smoke()
+
+
+@app.post("/gemini-stream-generation-test")
+def gemini_stream_generation_test():
+    """Probe native streaming generation and expose Google HTTP errors."""
+    return test_gemini_stream_generation()
 
 
 @app.post("/gemini-hydrogen-generation-test")
