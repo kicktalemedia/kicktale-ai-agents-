@@ -50,6 +50,21 @@ class ResearchAgentV99Tests(unittest.TestCase):
         ]
         self.assertEqual(len(research.remove_duplicate_candidates(candidates)), 2)
 
+    def test_shared_generic_news_phrases_do_not_merge_unrelated_stories(self):
+        candidates = [
+            {
+                "topic": "Scientists reveal new discovery about ancient Roman tomb",
+                "suggested_title": "New study reveals Roman burial chamber",
+                "_related_articles": [],
+            },
+            {
+                "topic": "Scientists reveal new discovery about a distant exoplanet",
+                "suggested_title": "New study reveals planet losing atmosphere",
+                "_related_articles": [],
+            },
+        ]
+        self.assertEqual(len(research.remove_duplicate_candidates(candidates)), 2)
+
     def test_single_government_source_is_not_labeled_strong_evidence(self):
         candidate = {
             "category": "UNBELIEVABLE_REAL_STORIES",
