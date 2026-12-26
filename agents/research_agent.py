@@ -20,11 +20,11 @@ from pydantic import BaseModel, Field
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "9.7.0"
+APP_VERSION = "9.8.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
-AI_ARTICLES_PER_CATEGORY = 4
+AI_ARTICLES_PER_CATEGORY = 6
 MAX_SUMMARY_LENGTH = 180
 AI_MAX_TOKENS = 1200
 MIN_STORY_CANDIDATES = 3
@@ -52,7 +52,14 @@ PROMOTION_TERMS = [
     "monthly roundup", "top stories of", "best stories of",
     "most read stories", "what to watch", "coming soon",
     "release date announced", "new season", "season premiere",
-    "episode recap", "celebrity news", "red carpet"
+    "episode recap", "celebrity news", "red carpet",
+    "animated film", "feature length animated film", "feature-length animated film",
+    "zombie survival guide", "ghost hunting hotline", "ghost-hunting hotline",
+    "film hotline", "movie hotline", "horror comedy", "official teaser",
+    "teaser trailer", "first look", "film launch", "movie launch",
+    "five years of discoveries", "5 years of discoveries", "five years of", "5 years of",
+    "anniversary retrospective",
+    "2026 in review", "retrospective"
 ]
 
 CATEGORY_RULES = {
@@ -164,10 +171,22 @@ def normalize_text(value):
     return re.sub(r"\s+", " ", value).strip()
 
 
+def get_hostname(url):
+    """Return the normalized hostname before publisher-domain filtering."""
+    try:
+        return (urlparse(url).hostname or "").lower().removeprefix("www.")
+    except (TypeError, ValueError):
+        return ""
+
+
+def is_google_news_url(url):
+    """Identify Google News redirect URLs directly from their hostname."""
+    return get_hostname(url) == "news.google.com"
+
+
 def get_domain(url):
     try:
-        host = urlparse(url).netloc.lower().split("@")[-1].split(":")[0]
-        host = host.removeprefix("www.")
+        host = get_hostname(url)
         if not host or host == "news.google.com" or host.endswith(".google.com"):
             return "unknown"
         return host
@@ -203,7 +222,7 @@ def get_publisher(entry, title):
 
 def resolve_article_url(url):
     """Resolve Google News redirect links when the publisher URL is exposed."""
-    if not url or get_domain(url) != "news.google.com":
+    if not url or not is_google_news_url(url):
         return url, get_domain(url), False
 
     try:
@@ -225,8 +244,16 @@ def resolve_article_url(url):
 
 
 def is_promotional(article):
+    """Reject entertainment marketing and retrospective packaging, not genuine reporting."""
     text = normalize_text(article.get("title", "") + " " + article.get("summary", ""))
-    return any(normalize_text(term) in text for term in PROMOTION_TERMS)
+    if any(normalize_text(term) in text for term in PROMOTION_TERMS):
+        return True
+    fiction_markers = ("film", "movie", "animated", "horror comedy", "zombie", "tv series")
+    campaign_markers = ("hotline", "launches", "announces", "feature length", "teaser")
+    return (
+        any(normalize_text(term) in text for term in fiction_markers)
+        and any(normalize_text(term) in text for term in campaign_markers)
+    )
 
 
 # Strong, category-specific signals. Generic words such as "study",
@@ -333,7 +360,8 @@ def fetch_rss_query(query, category_key, cutoff, now):
                 "published": published.isoformat(),
                 "summary": clean_text(entry.get("summary", ""))[:900],
                 "source": publisher,
-                "source_domain": publisher_domain
+                "source_domain": publisher_domain,
+                "related_categories": [category_key]
             }
 
             if is_promotional(article) or not category_relevance(article, category_key):
@@ -381,11 +409,11 @@ def collect_all_categories(limit, days_back):
 
 
 def remove_cross_category_duplicate_articles(articles):
-    """Keep one copy of near-identical coverage across categories."""
+    """Deduplicate repeated coverage while retaining every category fit."""
     unique = []
     for article in articles:
         title = normalize_text(article.get("title", ""))
-        duplicate = False
+        duplicate_of = None
         for old in unique:
             old_title = normalize_text(old.get("title", ""))
             same_url = article.get("url") == old.get("url")
@@ -394,10 +422,20 @@ def remove_cross_category_duplicate_articles(articles):
                 and SequenceMatcher(None, title, old_title).ratio() >= 0.90
             )
             if same_url or similar_title:
-                duplicate = True
+                duplicate_of = old
                 break
-        if not duplicate:
+        if duplicate_of is None:
+            article["related_categories"] = list(dict.fromkeys(
+                article.get("related_categories", [article.get("category")])
+            ))
             unique.append(article)
+        else:
+            categories = duplicate_of.setdefault(
+                "related_categories", [duplicate_of.get("category")]
+            )
+            for category in article.get("related_categories", [article.get("category")]):
+                if category and category not in categories:
+                    categories.append(category)
     return unique
 
 
@@ -426,8 +464,10 @@ Strict rules:
 - Identify the event date only if explicitly stated in the supplied title/summary.
 - If the original event/discovery date is not explicit, set original_event_date to null.
 - Distinguish a new discovery from a newly published article about an old discovery.
-- Reject movie/TV/documentary promotions, entertainment announcements, ads,
-  generic roundups, listicles without a specific event, and unrelated stories.
+- Reject movie/TV/documentary promotions, fictional-film campaigns, entertainment announcements,
+  ads, generic roundups, anniversary retrospectives, and unrelated stories.
+- Treat repeated coverage of one event or promotional campaign as one story, not multiple candidates.
+- Do not mistake repeated press-release coverage for independent evidence.
 - Paranormal reports are claims, not proof of paranormal activity.
 - Do not claim independent verification.
 - Prefer primary research, official institutions, and identifiable publishers.
@@ -545,6 +585,12 @@ def analyze_one_category(client, category_key, articles):
         candidate["category"] = category_key
         candidate["category_name"] = category["name"]
         candidate["source_article_numbers"] = valid_numbers
+        candidate["also_relevant_categories"] = sorted({
+            related_category
+            for number in valid_numbers
+            for related_category in selected_articles[number - 1].get("related_categories", [])
+            if related_category and related_category != category_key
+        })
 
         try:
             score = float(candidate.get("editorial_potential_score", 50))
@@ -656,7 +702,7 @@ def resolve_candidate_sources(candidates):
             article["direct_url"] = direct_url if resolved else None
             if resolved:
                 article["url_resolution_status"] = "resolved"
-            elif get_domain(original_url) == "news.google.com":
+            elif is_google_news_url(original_url):
                 article["url_resolution_status"] = "unresolved_google_news_redirect"
             else:
                 article["url_resolution_status"] = "already_direct"
@@ -833,7 +879,11 @@ def calculate_candidate_metrics(candidate, trends):
     )
     candidate["publisher_link_quality"] = (
         "all_direct_publisher_links" if related_articles and all(
-            a.get("url_resolution_status") in ("resolved", "already_direct")
+            a.get("url_resolution_status") == "resolved"
+            or (
+                a.get("url_resolution_status") == "already_direct"
+                and not is_google_news_url(a.get("url", ""))
+            )
             for a in related_articles
         ) else "one_or_more_google_news_redirects_unresolved"
     )
@@ -957,10 +1007,11 @@ def research_trends(request: ResearchRequest):
             "category_article_counts": category_counts,
             "articles_found": len(articles),
             "ai_analysis_strategy": (
-                "Stricter title-led category relevance, expanded promotion and roundup exclusion, "
-                "cross-category deduplication, sequential AI analysis, rate-limit backoff, "
-                "honest publisher-link resolution status, exact-date validation, separate "
-                "publication and original-event freshness, and strict quality gates."
+                "Stricter title-led relevance, expanded entertainment-promotion and retrospective "
+                "filters, six-article category analysis, cross-category duplicate clustering with "
+                "category-fit preservation, sequential AI analysis, rate-limit backoff, corrected "
+                "Google News hostname detection, honest publisher-link quality, exact-date validation, "
+                "separate publication and original-event freshness, and strict quality gates."
             ),
             "story_candidates_found": len(ranked_candidates),
             "minimum_candidates_required": MIN_STORY_CANDIDATES,
