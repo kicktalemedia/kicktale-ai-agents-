@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "9.8.0"
+APP_VERSION = "9.9.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -663,27 +663,54 @@ def discover_story_candidates(client, articles):
     return candidates
 
 
+def _candidate_tokens(candidate):
+    text = normalize_text(candidate.get("topic", "") + " " + candidate.get("suggested_title", ""))
+    stop = {"the", "a", "an", "in", "on", "of", "to", "and", "for", "with", "from", "how", "why", "new", "discovery", "mystery", "story"}
+    return {word for word in text.split() if len(word) > 2 and word not in stop}
+
+
+def _same_story_candidate(left, right):
+    lt = normalize_text(left.get("topic", "") + " " + left.get("suggested_title", ""))
+    rt = normalize_text(right.get("topic", "") + " " + right.get("suggested_title", ""))
+    if lt and rt and SequenceMatcher(None, lt, rt).ratio() >= 0.78:
+        return True
+    ls, rs = _candidate_tokens(left), _candidate_tokens(right)
+    shared = ls.intersection(rs)
+    smaller = min(len(ls), len(rs))
+    return smaller >= 3 and len(shared) >= 3 and len(shared) / smaller >= 0.68
+
+
 def remove_duplicate_candidates(candidates):
+    """Merge same-event candidates across categories and retain their source evidence."""
     unique = []
     for candidate in candidates:
-        topic = normalize_text(candidate.get("topic", ""))
-        related_urls = {
-            article.get("url") for article in candidate.get("_related_articles", [])
-            if article.get("url")
-        }
-        duplicate = False
-        for existing in unique:
-            old_topic = normalize_text(existing.get("topic", ""))
-            old_urls = {
-                article.get("url") for article in existing.get("_related_articles", [])
-                if article.get("url")
-            }
-            similarity = SequenceMatcher(None, topic, old_topic).ratio()
-            if similarity >= 0.82 or related_urls.intersection(old_urls):
-                duplicate = True
+        matched = None
+        urls = {x.get("url") for x in candidate.get("_related_articles", []) if x.get("url")}
+        for old in unique:
+            old_urls = {x.get("url") for x in old.get("_related_articles", []) if x.get("url")}
+            if _same_story_candidate(candidate, old) or urls.intersection(old_urls):
+                matched = old
                 break
-        if not duplicate:
+        if matched is None:
+            candidate["also_relevant_categories"] = list(dict.fromkeys(candidate.get("also_relevant_categories", [])))
             unique.append(candidate)
+            continue
+        merged = matched.setdefault("_related_articles", [])
+        known = {x.get("url") for x in merged}
+        for article in candidate.get("_related_articles", []):
+            if article.get("url") not in known:
+                merged.append(article)
+                known.add(article.get("url"))
+        categories = set(matched.get("also_relevant_categories", []))
+        for category in [candidate.get("category")] + candidate.get("also_relevant_categories", []):
+            if category and category != matched.get("category"):
+                categories.add(category)
+        matched["also_relevant_categories"] = sorted(categories)
+        for field in ("supported_claims", "claims_to_verify"):
+            values = matched.setdefault(field, [])
+            for value in candidate.get(field, []):
+                if value not in values:
+                    values.append(value)
     return unique
 
 
