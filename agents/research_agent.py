@@ -686,7 +686,7 @@ def parse_groq_duration(value):
         return max(0.0, float(raw))
     except (TypeError, ValueError):
         pass
-    matches = re.findall(r"([0-9]+(?:\\.[0-9]+)?)(h|m|s)", raw)
+    matches = re.findall(r"([0-9]+(?:\.[0-9]+)?)(h|m|s)", raw)
     if not matches:
         return None
     total = 0.0
@@ -1230,7 +1230,13 @@ def verify_candidate_sources(candidates, groq_client):
             }
             continue
         try:
-            result = verify_story_candidate(candidate, groq_client, resolve_article_url)
+            result = verify_story_candidate(
+                candidate,
+                groq_client,
+                resolve_article_url,
+                ai_requester=request_ai_analysis,
+                rate_limit_exception_types=(GroqRateLimitStop,)
+            )
             candidate["independent_verification"] = result
             verified_date = result.get("original_event_date")
             if verified_date:
@@ -1240,6 +1246,8 @@ def verify_candidate_sources(candidates, groq_client):
                     "quote": result.get("event_date_quote"),
                     "source_url": result.get("event_date_source_url")
                 }
+        except (RateLimitError, GroqRateLimitStop):
+            raise
         except Exception as error:
             print(f"Independent verification failed for {candidate.get('topic', '')[:80]}: {type(error).__name__}")
             candidate["independent_verification"] = {
