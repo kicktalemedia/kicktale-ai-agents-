@@ -163,6 +163,17 @@ Classify each claim as:
 - REPORTED when accessible secondary reporting supports it but the above test fails.
 - UNVERIFIED when the supplied text does not adequately support it.
 A .gov/.edu/.int domain is a source-type hint, not proof by itself.
+Also extract 5–10 useful concrete evidence_facts from the inspected articles when
+available. Prioritize exact numbers, quantities, names, methods, technical steps,
+findings, comparisons, outcomes and limitations that make the story understandable.
+For every evidence_fact, provide:
+- a concise factual statement,
+- verbatim_quote copied exactly from one supplied article's article_text,
+- supporting_urls containing only the exact supplied URL(s) where the fact is stated,
+- classification: CORROBORATED only when at least two distinct publisher domains
+  support the fact and at least one is a primary/institutional source; otherwise REPORTED.
+Do not create a fact if no exact supporting quote exists. Do not infer or combine
+details that the article text does not state. Keep quotes short and exact.
 Event date is not article publication date. Return a date only if the exact date
 of the underlying event/discovery is explicitly stated in supplied article text.
 Include a verbatim quote containing that date and the exact source URL.
