@@ -245,6 +245,10 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
     if not inspected:
         return {
             "status": "insufficient_evidence",
+            "evidence_quality": "weak",
+            "evidence_facts_count": 0,
+            "corroborated_evidence_facts_count": 0,
+            "script_ready": False,
             "sources_inspected": 0,
             "distinct_publishers": 0,
             "primary_sources": [],
@@ -280,6 +284,10 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
     except Exception as error:
         return {
             "status": "verification_unavailable",
+            "evidence_quality": "weak",
+            "evidence_facts_count": 0,
+            "corroborated_evidence_facts_count": 0,
+            "script_ready": False,
             "sources_inspected": len(inspected),
             "distinct_publishers": len({s["domain"] for s in inspected}),
             "primary_sources": [s["domain"] for s in inspected if s["primary_source"]],
