@@ -50,6 +50,26 @@ class ResearchAgentV99Tests(unittest.TestCase):
         ]
         self.assertEqual(len(research.remove_duplicate_candidates(candidates)), 2)
 
+    def test_single_government_source_is_not_labeled_strong_evidence(self):
+        candidate = {
+            "category": "UNBELIEVABLE_REAL_STORIES",
+            "topic": "A local survival account",
+            "editorial_potential_score": 80,
+            "_related_articles": [{
+                "url": "https://news.google.com/rss/articles/example",
+                "source": "Alexander County",
+                "source_domain": "alexandercountync.gov",
+                "published": "2026-12-22T15:00:00+00:00",
+                "url_resolution_status": "unresolved_google_news_redirect",
+            }],
+        }
+        result = research.calculate_candidate_metrics(
+            candidate, {"available": False, "results": {}}
+        )
+        self.assertEqual(result["evidence_quality"], "Weak")
+        self.assertEqual(result["source_corroboration_status"], "single_source_only")
+        self.assertEqual(result["primary_or_institutional_domains"], ["alexandercountync.gov"])
+
     def test_distinct_publishers_are_retained_as_separate_articles(self):
         articles = [
             {
