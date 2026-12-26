@@ -1,4 +1,9 @@
-from fastapi import FastAPI
+import hmac
+import os
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from agents.research_agent import router as research_router
 from agents.verification_agent import router as verification_router
@@ -19,6 +24,21 @@ app = FastAPI(
     version=APP_VERSION,
 )
 
+# Render Static Site origins are configured in DASHBOARD_ORIGINS (comma-separated).
+# Wildcard is retained for backwards-compatible API deployments when unset.
+allowed_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("DASHBOARD_ORIGINS", "*").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-KICKTALE-DASHBOARD-KEY"],
+)
+
 app.include_router(research_router)
 app.include_router(verification_router)
 app.include_router(story_selector_router)
@@ -29,6 +49,25 @@ app.include_router(voiceover_router)
 app.include_router(video_production_router)
 app.include_router(quality_control_router)
 app.include_router(shorts_renderer_router)
+
+
+@app.middleware("http")
+async def protect_dashboard_api(request: Request, call_next):
+    # CORS preflight must complete before checking the dashboard key.
+    if request.method == "OPTIONS":
+        return await call_next(request)
+
+    public_paths = {"/", "/health", "/docs", "/openapi.json", "/redoc"}
+    if request.url.path not in public_paths:
+        required_key = os.getenv("DASHBOARD_ACCESS_KEY", "").strip()
+        if required_key:
+            supplied_key = request.headers.get("X-KICKTALE-DASHBOARD-KEY", "")
+            if not supplied_key or not hmac.compare_digest(supplied_key, required_key):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Dashboard access key is missing or invalid."},
+                )
+    return await call_next(request)
 
 
 @app.get("/")
