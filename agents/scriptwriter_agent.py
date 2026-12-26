@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 load_dotenv()
 
 router = APIRouter()
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 
@@ -29,9 +29,55 @@ class ScriptwriterRequest(BaseModel):
     source_material: list[dict] = Field(default_factory=list, max_length=30)
 
 
+def extract_verified_evidence(report_text):
+    """Extract quote-validated evidence facts from the structured verification report."""
+    try:
+        report = json.loads(report_text) if isinstance(report_text, str) else report_text
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return []
+
+    found = []
+
+    def walk(value):
+        if isinstance(value, dict):
+            facts = value.get("evidence_facts")
+            if isinstance(facts, list):
+                for item in facts:
+                    if not isinstance(item, dict):
+                        continue
+                    fact = str(item.get("fact") or "").strip()
+                    quote = str(item.get("verbatim_quote") or "").strip()
+                    urls = item.get("supporting_urls") or []
+                    classification = str(item.get("classification") or "REPORTED").upper()
+                    if fact and quote and isinstance(urls, list) and urls:
+                        found.append({
+                            "fact": fact,
+                            "verbatim_quote": quote,
+                            "supporting_urls": urls,
+                            "classification": classification,
+                        })
+            for child in value.values():
+                walk(child)
+        elif isinstance(value, list):
+            for child in value:
+                walk(child)
+
+    walk(report)
+    unique = []
+    seen = set()
+    for item in found:
+        key = (item["fact"].casefold(), item["verbatim_quote"].casefold())
+        if key not in seen:
+            seen.add(key)
+            unique.append(item)
+    return unique[:10]
+
+
 def build_prompt(request):
+    evidence_facts = extract_verified_evidence(request.verification_report)
     evidence = {
         "status": request.evidence_status,
+        "verified_evidence_facts": evidence_facts,
         "verification_report": request.verification_report,
         "unsupported_details": request.unsupported_details,
         "source_material": request.source_material,
@@ -58,14 +104,24 @@ Do not generate long-form content.
 
 RESEARCH-FIRST WRITING
 - Read the complete evidence package before drafting.
-- Prioritize the quote-validated evidence_facts in the verification report.
-- Select the 3–5 most interesting concrete facts that are genuinely supported.
-- Prefer specific numbers, names, methods, discoveries, comparisons and outcomes
-  over vague statements, but use them only when the supplied evidence supports them.
-- Explain what happened, how it happened, what was discovered, and why it matters.
-- Build a clear narrative progression: curiosity hook, context, surprising detail,
-  explanation/escalation, strongest supported reveal, memorable close.
-- Each sentence must add a new fact, explanation or narrative beat.
+- FIRST use the top-level verified_evidence_facts list. These facts were extracted
+  from the verification report and passed separately so they are easy to identify.
+- When at least three verified_evidence_facts are supplied, the narration MUST use
+  at least three distinct facts from that list. Do not replace them with generic
+  descriptions of teamwork, breakthroughs, importance or mystery.
+- Preserve concrete names, quantities, methods, technical terms and outcomes exactly
+  in meaning. Include the most memorable number or result when one is supplied.
+- Use the verbatim quotes as evidence anchors, but paraphrase naturally; do not
+  read source quotations aloud unless the wording itself matters.
+- Select 3–5 of the strongest supported facts and make them the backbone of the story.
+- If zero verified_evidence_facts are supplied, do not pretend specific findings are
+  known. State the evidence gap in editorial_warnings and avoid vague claims of
+  breakthroughs or significance.
+- Explain what happened, how the researchers did it, what they found, and what the
+  result does and does not establish.
+- Build a narrative progression: specific curiosity hook, context/problem,
+  investigation, step-by-step revelation, strongest supported result, memorable close.
+- Each sentence must add a new fact or advance the story.
 - Avoid generic filler such as "details are still emerging" when the evidence
   already contains specific details.
 - Never claim "researchers are still examining" or "the scientific community is
@@ -82,10 +138,16 @@ RESEARCH-FIRST WRITING
 - End with: "Every story has a secret. Stay tuned to KICKTALE."
 
 STORYTELLING QUALITY
-- The opening line must create a specific curiosity gap, not a generic question.
-- Make the viewer understand the unusual part of the story within the first 10 seconds.
-- Use concrete details to make the middle memorable.
-- The payoff must answer the opening hook.
+- The opening line must name or clearly identify the unusual discovery/problem,
+  not merely ask a broad question about AI, science or teamwork.
+- Make the viewer understand the specific unusual part of this story within 10 seconds.
+- Reveal facts in a deliberate sequence: setup, method, unexpected result, meaning.
+- Use at least one memorable number/name/method in the middle when evidence supplies it.
+- The payoff must answer the opening hook with the actual finding, not a vague lesson.
+- Do not use empty claims such as "breakthroughs single models missed" unless the
+  evidence identifies those breakthroughs.
+- Distinguish a computational prediction/candidate from an experimentally confirmed
+  discovery. Explain limitations when the evidence makes them relevant.
 - Keep the tone cinematic but credible; no clickbait that overstates the research.
 
 SCENES
