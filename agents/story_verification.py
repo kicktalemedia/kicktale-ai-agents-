@@ -321,9 +321,9 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
                 record("redirect_unresolved", url=original_url, publisher=publisher)
                 continue
             direct_url = resolved_url
-        page = _safe_fetch(direct_url)
+        page, fetch_status = _safe_fetch_detailed(direct_url)
         if not page:
-            record("fetch_failed_or_unreadable", url=direct_url, publisher=publisher)
+            record("fetch_failed_or_unreadable", url=direct_url, publisher=publisher, detail=fetch_status)
             continue
         if not _topic_match(candidate, page["title"] + " " + page["text"][:1800]):
             record("topic_mismatch", url=page["url"], publisher=publisher, title=page["title"], domain=page["domain"])
@@ -357,9 +357,9 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
         if not resolved or not direct_url or "news.google.com" in direct_url:
             record("redirect_unresolved", url=item["url"], publisher=item.get("publisher"), title=item["title"], stage="supplemental_search")
             continue
-        page = _safe_fetch(direct_url)
+        page, fetch_status = _safe_fetch_detailed(direct_url)
         if not page:
-            record("fetch_failed_or_unreadable", url=direct_url, publisher=item.get("publisher"), title=item["title"], stage="supplemental_search")
+            record("fetch_failed_or_unreadable", url=direct_url, publisher=item.get("publisher"), title=item["title"], stage="supplemental_search", detail=fetch_status)
             continue
         if not _topic_match(candidate, page["title"] + " " + page["text"][:1800]):
             record("article_topic_mismatch", url=page["url"], publisher=item.get("publisher"), title=page["title"], domain=page["domain"], stage="supplemental_search")
