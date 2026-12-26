@@ -55,10 +55,10 @@ class StoryVerificationV102Tests(unittest.TestCase):
         }
         with patch("agents.story_verification._safe_fetch", return_value=page):
             with patch("agents.story_verification._search_news", return_value=[]):
-            result = verify_story_candidate(
-                candidate, object(), lambda url: (url, "example.org", False),
-                ai_requester=lambda client, system, prompt: report,
-            )
+                result = verify_story_candidate(
+                    candidate, object(), lambda url: (url, "example.org", False),
+                    ai_requester=lambda client, system, prompt: report,
+                )
         self.assertEqual(result["evidence_facts_count"], 3)
         self.assertTrue(result["script_ready"])
         self.assertEqual(result["sources_inspected"], 1)
