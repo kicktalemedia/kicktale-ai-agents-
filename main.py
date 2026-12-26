@@ -11,7 +11,7 @@ from agents.video_production_agent import router as video_production_router
 from agents.quality_control_agent import router as quality_control_router
 
 
-APP_VERSION = "10.9.0"
+APP_VERSION = "10.10.0"
 
 app = FastAPI(
     title="KICKTALE AI Agents",
@@ -56,6 +56,8 @@ def home():
             "visual_planner": "/plan-visuals",
             "stock_asset_finder": "/find-stock-assets",
             "voiceover_preparation": "/prepare-voiceover",
+            "elevenlabs_voices": "/elevenlabs/voices",
+            "voiceover_audio": "/generate-voiceover",
             "video_production_planner": "/plan-video-production",
             "quality_control": "/quality-check",
         },
