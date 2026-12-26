@@ -4,11 +4,11 @@ Universal, YouTube-first story discovery and storytelling automation for KICKTAL
 
 **Tagline:** Every Story Has a Secret.
 
-## Research pipeline (v10.3.0)
+## Research pipeline (v10.4.0)
 
 1. Discover recent stories across seven editorial categories.
 2. Cluster coverage about the same event and filter category false positives.
-3. Resolve Google News links through HTTP redirects and publisher URLs exposed in wrapper-page metadata, links, or decodable URL payloads. Unresolved links remain explicitly unresolved.
+3. Resolve Google News links through HTTP redirects and publisher article URLs exposed in wrapper-page metadata, links, or decodable URL payloads. Google-owned CDN/image hosts and media assets are rejected; unresolved links remain explicitly unresolved.
 4. Search for additional reporting about the strongest candidates and inspect accessible publisher article text.
 5. Classify claims conservatively: CORROBORATED requires at least two distinct publisher domains, including a primary/institutional source; secondary-only support is REPORTED; weak evidence is UNVERIFIED.
 6. Accept an original event date only when an exact ISO date and verbatim supporting quote are present in inspected article text. RSS publication dates are never treated as event dates.
