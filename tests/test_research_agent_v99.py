@@ -1,0 +1,75 @@
+import unittest
+
+from agents import research_agent as research
+
+
+class ResearchAgentV99Tests(unittest.TestCase):
+    def test_same_story_candidates_merge_sources_and_categories(self):
+        guardian = {
+            "url": "https://news.google.com/rss/articles/guardian",
+            "source": "The Guardian",
+            "source_domain": "theguardian.com",
+            "published": "2026-12-26T02:30:00+00:00",
+        }
+        asia = {
+            "url": "https://news.google.com/rss/articles/asia",
+            "source": "Asia Economy",
+            "source_domain": "asiae.co.kr",
+            "published": "2026-12-26T01:28:00+00:00",
+        }
+        candidates = [
+            {
+                "topic": "All-white panda reaches adulthood in China",
+                "suggested_title": "The rare all-white panda survives to age nine",
+                "category": "UNBELIEVABLE_REAL_STORIES",
+                "also_relevant_categories": [],
+                "_related_articles": [guardian],
+                "supported_claims": ["An all-white panda reached adulthood."],
+                "claims_to_verify": [],
+            },
+            {
+                "topic": "Rare all-white panda turns nine in the wild",
+                "suggested_title": "The world's first all-white panda turns nine",
+                "category": "NATURE_AND_ANIMALS",
+                "also_relevant_categories": [],
+                "_related_articles": [asia],
+                "supported_claims": ["The panda is nine years old."],
+                "claims_to_verify": ["Whether it is the first."],
+            },
+        ]
+        merged = research.remove_duplicate_candidates(candidates)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(len(merged[0]["_related_articles"]), 2)
+        self.assertEqual(merged[0]["also_relevant_categories"], ["NATURE_AND_ANIMALS"])
+        self.assertEqual(len(merged[0]["supported_claims"]), 2)
+
+    def test_unrelated_candidates_are_not_merged(self):
+        candidates = [
+            {"topic": "All-white panda reaches adulthood", "_related_articles": []},
+            {"topic": "Hubble observes planet losing atmosphere", "_related_articles": []},
+        ]
+        self.assertEqual(len(research.remove_duplicate_candidates(candidates)), 2)
+
+    def test_distinct_publishers_are_retained_as_separate_articles(self):
+        articles = [
+            {
+                "category": "NATURE_AND_ANIMALS",
+                "related_categories": ["NATURE_AND_ANIMALS"],
+                "title": "Rare all-white panda turns nine in the wild",
+                "url": "https://news.google.com/rss/articles/a",
+                "source_domain": "asiae.co.kr",
+            },
+            {
+                "category": "UNBELIEVABLE_REAL_STORIES",
+                "related_categories": ["UNBELIEVABLE_REAL_STORIES"],
+                "title": "Rare all-white panda reaches adulthood in China",
+                "url": "https://news.google.com/rss/articles/b",
+                "source_domain": "theguardian.com",
+            },
+        ]
+        result = research.remove_cross_category_duplicate_articles(articles)
+        self.assertEqual(len(result), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
