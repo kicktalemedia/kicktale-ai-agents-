@@ -1,0 +1,26 @@
+name: Research Agent Python Syntax Check
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "agents/research_agent.py"
+      - ".github/workflows/research-agent-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  syntax-check:
+    name: Python syntax check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile research agent
+        run: python -m py_compile agents/research_agent.py
