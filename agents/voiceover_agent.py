@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from agents.production_utils import create_json_completion, extract_json_object, get_groq_client, word_count
 
 router = APIRouter()
-APP_VERSION = "1.0.0"
+APP_VERSION = "10.10.0"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 ELEVENLABS_API_BASE = "https://api.elevenlabs.io/v1"
 ELEVENLABS_DEFAULT_MODEL = os.getenv("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2")
@@ -128,7 +128,7 @@ Requirements:
 
 class AudioGenerationRequest(BaseModel):
     narration: str = Field(min_length=1, max_length=10000)
-    voice_id: str = Field(min_length=1, max_length=100)
+    voice_id: str = Field(min_length=1, max_length=100, pattern="^[A-Za-z0-9_-]+$")
     model_id: str = Field(default=ELEVENLABS_DEFAULT_MODEL, max_length=100)
     output_format: str = Field(default="mp3_44100_128")
     stability: float = Field(default=0.45, ge=0, le=1)
@@ -150,9 +150,10 @@ def list_elevenlabs_voices():
     api_key = get_elevenlabs_api_key()
     try:
         response = requests.get(
-            f"{ELEVENLABS_API_BASE}/voices",
+            "https://api.elevenlabs.io/v2/voices",
+            params={"page_size": 100, "include_total_count": False},
             headers={"xi-api-key": api_key, "Accept": "application/json"},
-            timeout=30,
+            timeout=(5, 30),
         )
         if response.status_code >= 400:
             raise HTTPException(
@@ -206,7 +207,7 @@ def generate_voiceover_audio(request: AudioGenerationRequest):
                     "use_speaker_boost": request.use_speaker_boost,
                 },
             },
-            timeout=120,
+            timeout=(10, 180),
         )
         if response.status_code == 401:
             raise HTTPException(status_code=502, detail="ElevenLabs rejected the API key. Check ELEVENLABS_API_KEY and its Text to Speech permission.")
