@@ -11,7 +11,7 @@ from agents.video_production_agent import router as video_production_router
 from agents.quality_control_agent import router as quality_control_router
 from agents.shorts_renderer_agent import router as shorts_renderer_router
 
-APP_VERSION = "11.0.0"
+APP_VERSION = "11.1.0"
 
 app = FastAPI(
     title="KICKTALE AI Agents",
