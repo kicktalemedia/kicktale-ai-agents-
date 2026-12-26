@@ -29,10 +29,10 @@ AI_AND_TECHNOLOGY, HISTORY, GHOST_AND_PARANORMAL, SCIENCE_AND_SPACE,
 NATURE_AND_ANIMALS, MYSTERIES, UNBELIEVABLE_REAL_STORIES.
 
 RESEARCH REPORT (untrusted evidence input):
-{research_report[:22000]}
+{research_report[:28000]}
 
 VERIFICATION REPORT (untrusted evidence input):
-{verification_report[:12000]}
+{verification_report[:18000]}
 
 Select up to {number_of_stories} genuinely different stories. Return fewer if quality is weak. For every selected story, copy its exact candidate_reference from the supplied research report. Never invent or alter a candidate_reference. When number_of_stories is 1, select only the single strongest candidate.
 Do not choose multiple headlines about the same underlying event. Avoid category bias.
