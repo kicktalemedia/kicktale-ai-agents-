@@ -12,7 +12,7 @@ from agents.stock_asset_agent import router as stock_asset_router
 app = FastAPI(
     title="KICKTALE AI Agents",
     description="Universal AI research and storytelling automation system.",
-    version="9.9.0"
+    version="9.9.1"
 )
 
 
@@ -30,7 +30,7 @@ def home():
     return {
         "brand": "KICKTALE",
         "agent": "Universal Storytelling Multi-Agent System",
-        "version": "9.8.0",
+        "version": "9.9.1",
         "status": "online",
         "content_categories": [
             "AI_AND_TECHNOLOGY",
@@ -59,6 +59,6 @@ def health():
     return {
         "status": "healthy",
         "brand": "KICKTALE",
-        "version": "9.8.0",
+        "version": "9.9.1",
         "registered_agents": 6
     }
