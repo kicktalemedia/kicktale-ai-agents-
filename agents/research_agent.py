@@ -16,7 +16,8 @@ from urllib.error import URLError, HTTPError
 
 import feedparser
 from dotenv import load_dotenv
-from groq import Groq, RateLimitError
+from groq import RateLimitError
+from agents.production_utils import get_groq_client
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -1893,9 +1894,8 @@ def run_dedicated_story_selection(ranked_candidates):
 
 @router.post("/research-trends")
 def research_trends(request: ResearchRequest):
-    api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
-        raise HTTPException(status_code=500, detail="GROQ_API_KEY is missing.")
+    if not os.getenv("GEMINI_API_KEY") and not os.getenv("GROQ_API_KEY"):
+        raise HTTPException(status_code=503, detail="No AI provider is configured. Set GEMINI_API_KEY or GROQ_API_KEY.")
 
     try:
         # Reset thread-local quota telemetry so a previous request cannot
@@ -1911,7 +1911,7 @@ def research_trends(request: ResearchRequest):
                 detail="No relevant recent dated articles found across the seven categories."
             )
 
-        client = Groq(api_key=api_key)
+        client = get_groq_client()
         candidates = discover_story_candidates(client, articles)
         candidates = remove_duplicate_candidates(candidates)
         print(f"Unique candidates: {len(candidates)}")
