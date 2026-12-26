@@ -34,6 +34,10 @@ Universal, research-first story discovery and storytelling automation for KICKTA
 Required:
 - `GROQ_API_KEY`
 - `GROQ_MODEL` (default: `openai/gpt-oss-120b`)
+- `ELEVENLABS_API_KEY` — ElevenLabs API key with Text to Speech access.
+
+Optional voice configuration:
+- `ELEVENLABS_MODEL_ID` (default: `eleven_multilingual_v2`).
 
 Required for YouTube demand research:
 - `YOUTUBE_API_KEY` — Google Cloud API key with YouTube Data API v3 enabled.
