@@ -27,7 +27,7 @@ from agents.story_selector_agent import StorySelectorRequest, select_stories
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "11.3.0"
+APP_VERSION = "11.12.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -1267,6 +1267,18 @@ def verify_candidate_sources(candidates, groq_client):
                 "primary_sources": [],
                 "sources": [],
                 "claim_results": [],
+                "evidence_facts": [],
+                "source_collection_diagnostics": {
+                    "candidate_source_count": len(candidate.get("_related_articles", []) or []),
+                    "candidate_sources_attempted": 0,
+                    "search_queries": [],
+                    "search_results_found": 0,
+                    "supplemental_sources_attempted": 0,
+                    "sources_inspected": 0,
+                    "rejection_counts": {},
+                    "source_attempts": [],
+                    "diagnostic_note": "Independent verification was not attempted because this candidate was outside the six-story verification sample."
+                },
                 "original_event_date": None,
                 "event_date_status": "not_established",
                 "note": "Candidate was outside the six-story verification sample."
@@ -1300,6 +1312,18 @@ def verify_candidate_sources(candidates, groq_client):
                 "primary_sources": [],
                 "sources": [],
                 "claim_results": [],
+                "evidence_facts": [],
+                "source_collection_diagnostics": {
+                    "candidate_source_count": len(candidate.get("_related_articles", []) or []),
+                    "candidate_sources_attempted": 0,
+                    "search_queries": [],
+                    "search_results_found": 0,
+                    "supplemental_sources_attempted": 0,
+                    "sources_inspected": 0,
+                    "rejection_counts": {"verification_exception": 1},
+                    "source_attempts": [],
+                    "diagnostic_note": f"Verification stopped unexpectedly ({type(error).__name__})."
+                },
                 "original_event_date": None,
                 "event_date_status": "not_established",
                 "note": "Independent verification could not be completed."
