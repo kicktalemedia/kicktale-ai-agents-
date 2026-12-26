@@ -1,16 +1,90 @@
 import json
+import os
 import re
+from types import SimpleNamespace
+
+
+class _RawResponse:
+    def __init__(self, response):
+        self._response = response
+        self.headers = getattr(response, "headers", {})
+
+    def parse(self):
+        return self._response.parse()
+
+
+class _CompletionProxy:
+    def __init__(self, owner, raw=False):
+        self.owner = owner
+        self.raw = raw
+
+    def create(self, **kwargs):
+        return self.owner._create_completion(kwargs, raw=self.raw)
+
+
+class _ProviderClient:
+    """Gemini-first OpenAI-compatible client with optional Groq fallback."""
+
+    def __init__(self, gemini_key, groq_key):
+        from openai import OpenAI
+        self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+        self.groq_model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+        self.gemini = OpenAI(
+            api_key=gemini_key,
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+            timeout=120.0,
+            max_retries=1,
+        ) if gemini_key else None
+        if groq_key:
+            from groq import Groq
+            self.groq = Groq(api_key=groq_key, timeout=120.0, max_retries=1)
+        else:
+            self.groq = None
+        self.chat = SimpleNamespace(completions=_CompletionProxy(self))
+        self.chat.completions.with_raw_response = _CompletionProxy(self, raw=True)
+
+    def _create_completion(self, kwargs, raw=False):
+        request = dict(kwargs)
+        last_error = None
+        if self.gemini:
+            gemini_request = dict(request)
+            gemini_request["model"] = self.gemini_model
+            try:
+                endpoint = self.gemini.chat.completions
+                if raw:
+                    return endpoint.with_raw_response.create(**gemini_request)
+                return endpoint.create(**gemini_request)
+            except Exception as error:
+                last_error = error
+                print(
+                    "Gemini request failed; trying configured Groq fallback. "
+                    f"Error type: {type(error).__name__}"
+                )
+        if self.groq:
+            groq_request = dict(request)
+            groq_request["model"] = request.get("model") or self.groq_model
+            endpoint = self.groq.chat.completions
+            if raw:
+                return endpoint.with_raw_response.create(**groq_request)
+            return endpoint.create(**groq_request)
+        if last_error:
+            raise last_error
+        raise RuntimeError(
+            "No AI provider is configured. Set GEMINI_API_KEY or GROQ_API_KEY."
+        )
 
 
 def get_groq_client():
-    import os
-    from fastapi import HTTPException
-    from groq import Groq
-
-    api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
-        raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured.")
-    return Groq(api_key=api_key)
+    """Backward-compatible name; returns Gemini-primary/Groq-fallback client."""
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    groq_key = os.getenv("GROQ_API_KEY")
+    if not gemini_key and not groq_key:
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=503,
+            detail="No AI provider is configured. Set GEMINI_API_KEY or GROQ_API_KEY.",
+        )
+    return _ProviderClient(gemini_key, groq_key)
 
 
 def extract_json_object(value):
@@ -34,7 +108,7 @@ def extract_json_object(value):
         if in_string:
             if escaped:
                 escaped = False
-            elif char == "\\":
+            elif char == "\\\\":
                 escaped = True
             elif char == '"':
                 in_string = False
@@ -73,4 +147,4 @@ def create_json_completion(client, model, messages, temperature=0.2, max_tokens=
 
 
 def word_count(text):
-    return len(re.findall(r"\b[\w’'-]+\b", str(text or "")))
+    return len(re.findall(r"\\b[\\w’'-]+\\b", str(text or "")))
