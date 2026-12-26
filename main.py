@@ -107,7 +107,7 @@ def home():
     }
 
 
-@app.get("/ai-provider-test")
+@app.post("/ai-provider-test")
 def ai_provider_test():
     """Test Gemini directly; this endpoint deliberately does not use Groq fallback."""
     return test_gemini_connection()
