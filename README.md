@@ -4,7 +4,7 @@ Universal, research-first story discovery and storytelling automation for KICKTA
 
 **Tagline:** Every Story Has a Secret.
 
-## Research pipeline (v10.7.0)
+## Research pipeline (v10.8.0)
 
 1. Discover recent stories across seven editorial categories.
 2. Cluster coverage about the same event and filter category false positives.
@@ -83,3 +83,14 @@ Omit `category` to research all seven categories. Human approval remains require
 - Log available request/token quota telemetry from successful raw API responses, without logging API keys or prompt contents.
 - Preserve the existing three-retry ceiling and exponential fallback when provider timing headers are unavailable.
 - This improves backoff and diagnostics; it cannot increase the Groq account's actual quota or guarantee that a run completes under a restrictive plan.
+
+
+## Universal scriptwriting (v2.0.0)
+
+The `POST /write-script` endpoint accepts a selected story and its available evidence, then generates both:
+- A YouTube Short script targeting approximately 55 seconds.
+- A YouTube long-form script targeting approximately 10 minutes.
+
+Both scripts include narration, scene/chapter timing, visual descriptions, captions, visual asset types, editorial warnings, and human-review flags. One Groq completion generates both formats to avoid an unnecessary second model call.
+
+The scriptwriter is category-neutral and supports all seven KICKTALE categories. It must not invent facts, quotations, dates, motives, statistics, or events. Reported, rumoured, and unverified material is attributed and flagged. Human approval remains mandatory before production.
