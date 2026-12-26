@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from agents.shorts_renderer_agent import (
     ShortsRenderRequest,
     distribute_scene_durations,
+    build_scene_video_filter,
     extract_shorts_script,
     flatten_assets,
     render_shorts,
@@ -25,6 +26,18 @@ class ShortsRendererTests(unittest.TestCase):
                 ],
             }
         }
+
+    def test_still_images_receive_subtle_cinematic_motion(self):
+        filter_graph = build_scene_video_filter("STOCK_IMAGE", 1)
+        self.assertIn("zoompan", filter_graph)
+        self.assertIn("zoom+0.0007", filter_graph)
+        self.assertIn("s=1080x1920:fps=30", filter_graph)
+
+    def test_stock_video_keeps_its_original_motion_without_zoompan(self):
+        filter_graph = build_scene_video_filter("STOCK_VIDEO", 1)
+        self.assertNotIn("zoompan", filter_graph)
+        self.assertIn("fps=30", filter_graph)
+        self.assertIn("overlay=0:0", filter_graph)
 
     def test_extracts_shorts_from_wrapped_script(self):
         narration, scenes = extract_shorts_script({"scripts": self.valid_script()})
