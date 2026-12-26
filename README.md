@@ -4,11 +4,11 @@ Universal, YouTube-first story discovery and storytelling automation for KICKTAL
 
 **Tagline:** Every Story Has a Secret.
 
-## Research pipeline (v10.2.0)
+## Research pipeline (v10.3.0)
 
 1. Discover recent stories across seven editorial categories.
 2. Cluster coverage about the same event and filter category false positives.
-3. Resolve Google News redirect links where the publisher destination is exposed.
+3. Resolve Google News links through HTTP redirects and publisher URLs exposed in wrapper-page metadata, links, or decodable URL payloads. Unresolved links remain explicitly unresolved.
 4. Search for additional reporting about the strongest candidates and inspect accessible publisher article text.
 5. Classify claims conservatively: CORROBORATED requires at least two distinct publisher domains, including a primary/institutional source; secondary-only support is REPORTED; weak evidence is UNVERIFIED.
 6. Accept an original event date only when an exact ISO date and verbatim supporting quote are present in inspected article text. RSS publication dates are never treated as event dates.
@@ -20,6 +20,7 @@ Universal, YouTube-first story discovery and storytelling automation for KICKTAL
 ### Important limitations
 
 - The independent verification stage samples up to six strongest editorial candidates per run to control request and model costs. Other candidates are explicitly marked as not attempted.
+- Google News does not expose a direct publisher URL for every article. Redirects and wrapper-page metadata are inspected, but opaque or blocked links can remain unresolved.
 - Some publisher pages block automated access, omit full text, or expose incomplete information. Those candidates remain insufficient rather than being upgraded on snippets alone.
 - A domain ending in .gov, .edu or .int is only a source-type signal; it does not automatically make every claim true.
 - The verification model is an evidence-assessment aid, not a guarantee of truth. Human review remains mandatory.
