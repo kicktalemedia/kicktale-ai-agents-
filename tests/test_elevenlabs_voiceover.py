@@ -77,13 +77,16 @@ class ElevenLabsVoiceoverTests(unittest.TestCase):
             generate_voiceover_audio(request)
         self.assertEqual(context.exception.status_code, 429)
 
+    @patch.dict(os.environ, {"ELEVENLABS_API_KEY": "test-key"})
     def test_rejects_unsupported_audio_format(self):
-        with self.assertRaises(ValueError):
-            AudioGenerationRequest(
-                narration="A sufficiently long narration for a voiceover.",
-                voice_id="voice-123",
-                output_format="wav",
-            )
+        request = AudioGenerationRequest(
+            narration="A sufficiently long narration for a voiceover.",
+            voice_id="voice-123",
+            output_format="wav",
+        )
+        with self.assertRaises(HTTPException) as context:
+            generate_voiceover_audio(request)
+        self.assertEqual(context.exception.status_code, 422)
 
 
 if __name__ == "__main__":
