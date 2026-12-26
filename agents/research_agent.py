@@ -24,7 +24,7 @@ from agents.story_verification import verify_story_candidate
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "10.3.0"
+APP_VERSION = "10.4.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -195,6 +195,19 @@ def get_hostname(url):
         return ""
 
 
+def is_google_host(host):
+    """Reject Google-owned redirect, image, and static-content hosts as publishers."""
+    host = (host or "").lower().rstrip(".")
+    google_roots = (
+        "google.com", "googleusercontent.com", "gstatic.com", "googleapis.com",
+        "googlevideo.com", "googlesyndication.com", "googleadservices.com",
+        "googleusercontent.cn", "google.co"
+    )
+    return any(host == root or host.endswith("." + root) for root in google_roots) or bool(
+        re.fullmatch(r"google\.[a-z.]+", host)
+    )
+
+
 def is_google_news_url(url):
     """Identify Google News redirect URLs directly from their hostname."""
     return get_hostname(url) == "news.google.com"
@@ -203,7 +216,7 @@ def is_google_news_url(url):
 def get_domain(url):
     try:
         host = get_hostname(url)
-        if not host or host == "news.google.com" or host.endswith(".google.com"):
+        if not host or is_google_host(host):
             return "unknown"
         return host
     except Exception:
@@ -236,26 +249,47 @@ def get_publisher(entry, title):
     return "Publisher not identified", "unknown"
 
 
+def _is_article_destination(candidate):
+    """Accept plausible public article URLs, never Google infrastructure or media files."""
+    try:
+        parsed = urlparse(candidate)
+        host = (parsed.hostname or "").lower()
+        path = parsed.path.lower()
+        if parsed.scheme not in {"http", "https"} or not host or is_google_host(host):
+            return False
+        if path.endswith((
+            ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico",
+            ".avif", ".woff", ".woff2", ".css", ".js", ".mp4", ".mp3"
+        )):
+            return False
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
 def _publisher_urls_from_google_page(page_url, page_html):
-    """Extract publisher destinations exposed in a Google News wrapper page."""
+    """Extract only plausible publisher article destinations from a Google wrapper."""
     candidates = []
 
-    # Explicit canonical and Open Graph destinations.
+    # Prefer canonical and Open Graph URL metadata. Do not treat og:image or
+    # arbitrary image metadata as the publisher article destination.
     candidates.extend(html.unescape(value) for value in re.findall(
-        r"""<(?:link|meta)[^>]+(?:href|content)=["']([^"']+)["'][^>]*>""",
-        page_html,
-        flags=re.IGNORECASE
+        r"""<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']""",
+        page_html, flags=re.IGNORECASE
+    ))
+    candidates.extend(html.unescape(value) for value in re.findall(
+        r"""<meta[^>]+(?:property|name)=["'](?:og:url|twitter:url)["'][^>]+content=["']([^"']+)["']""",
+        page_html, flags=re.IGNORECASE
     ))
 
     # Publisher URLs embedded in anchors or serialized page state.
     candidates.extend(html.unescape(value) for value in re.findall(
         r"""(?:href|url|canonicalUrl|originalUrl)["'\s:=]+(https?://[^"'\s<>]+)""",
-        page_html,
-        flags=re.IGNORECASE
+        page_html, flags=re.IGNORECASE
     ))
 
-    # Some Google News article IDs contain URL-safe base64 data. Treat decoded
-    # URLs only as candidates; accept only ordinary public publisher hostnames.
+    # Some Google News article IDs contain URL-safe base64 data. Decoded URLs
+    # remain untrusted candidates and pass the same host/path validation.
     token = urlparse(page_url).path.rsplit("/", 1)[-1]
     token = re.sub(r"[^A-Za-z0-9_-]", "", token)
     for length in range(len(token), max(0, len(token) - 8), -1):
@@ -269,41 +303,41 @@ def _publisher_urls_from_google_page(page_url, page_html):
 
     for candidate in candidates:
         candidate = candidate.rstrip(".,);]")
-        parsed = urlparse(candidate)
-        domain = get_domain(candidate)
-        if (
-            parsed.scheme in {"http", "https"}
-            and domain != "unknown"
-            and domain != "google.com"
-            and not domain.endswith(".google.com")
-        ):
-            return candidate, domain
+        if _is_article_destination(candidate):
+            return candidate, get_domain(candidate)
     return None, "unknown"
 
 
 def resolve_article_url(url):
-    """Resolve Google News URLs through redirects or publisher URLs in wrapper HTML."""
+    """Resolve Google News links without mistaking Google CDN assets for publisher pages."""
     if not url or not is_google_news_url(url):
         return url, get_domain(url), False
 
     try:
         request = Request(
             url,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; KICKTALEStoryResearch/10.3)"}
+            headers={"User-Agent": "Mozilla/5.0 (compatible; KICKTALEStoryResearch/10.4)"}
         )
         with urlopen(request, timeout=URL_RESOLVE_TIMEOUT) as response:
             final_url = response.geturl()
-            domain = get_domain(final_url)
-            if domain != "unknown":
-                return final_url, domain, True
-
             headers = getattr(response, "headers", {})
             content_type = headers.get("Content-Type", "") if hasattr(headers, "get") else ""
+            media_type = content_type.split(";", 1)[0].strip().lower()
+
+            # A redirect to an image/CDN or other non-HTML asset is not a
+            # resolved publisher article, even if its hostname is external.
+            if _is_article_destination(final_url) and media_type not in {
+                "image/jpeg", "image/png", "image/webp", "image/gif",
+                "image/svg+xml", "application/octet-stream", "video/mp4",
+                "audio/mpeg"
+            }:
+                if media_type in {"text/html", "application/xhtml+xml"} or not media_type:
+                    return final_url, get_domain(final_url), True
+
             reader = getattr(response, "read", None)
             page_html = reader(1_000_000).decode("utf-8", errors="ignore") if (
-                callable(reader) and ("html" in content_type.lower() or domain == "unknown")
+                callable(reader) and media_type in {"text/html", "application/xhtml+xml"}
             ) else ""
-
 
         if page_html:
             publisher_url, publisher_domain = _publisher_urls_from_google_page(
