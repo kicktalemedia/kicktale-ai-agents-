@@ -811,6 +811,19 @@ def calculate_candidate_metrics(candidate, trends):
 
     coverage_count = len(related_articles)
     source_count = len(domains)
+    primary_domains = sorted({
+        domain for domain in domains
+        if domain.endswith(".gov") or domain.endswith(".edu")
+        or domain in {"nasa.gov", "esa.int", "noaa.gov", "nature.com", "science.org"}
+    })
+    corroboration = "multiple_publisher_domains" if source_count >= 2 else "single_source_only"
+    candidate["evidence_quality"] = "Strong" if source_count >= 3 else ("Moderate" if source_count >= 2 else "Weak")
+    candidate["source_corroboration_status"] = corroboration
+    candidate["source_corroboration_note"] = (
+        "Distinct publisher domains are a coverage signal, not proof of independent reporting "
+        "or factual verification."
+    )
+    candidate["primary_or_institutional_domains"] = primary_domains
     coverage_score = min(100, coverage_count * 25)
     diversity_score = min(100, source_count * 25)
 
@@ -868,6 +881,8 @@ def calculate_candidate_metrics(candidate, trends):
         "news_coverage_count": coverage_count,
         "distinct_source_domains": source_count,
         "source_domains": sorted(domains),
+        "primary_or_institutional_domains": primary_domains,
+        "source_corroboration_status": corroboration,
         "publisher_names": publishers,
         "average_article_age_hours": round(avg_age, 1) if avg_age is not None else None,
         "publication_freshness_score": round(publication_freshness, 2),
