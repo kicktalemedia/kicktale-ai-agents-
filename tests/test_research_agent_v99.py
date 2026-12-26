@@ -115,16 +115,30 @@ class ResearchAgentV99Tests(unittest.TestCase):
 
         def fake_api(endpoint, params, api_key):
             if endpoint == "search":
-                return {"items": [{"id": {"videoId": "video123"}}]}
-            return {"items": [{
-                "id": "video123",
-                "snippet": {
-                    "title": "Ancient tomb discovery explained",
-                    "channelTitle": "History Channel",
-                    "publishedAt": published_text,
+                return {"items": [
+                    {"id": {"videoId": "video123"}},
+                    {"id": {"videoId": "video456"}},
+                ]}
+            return {"items": [
+                {
+                    "id": "video123",
+                    "snippet": {
+                        "title": "Ancient tomb discovery explained",
+                        "channelTitle": "History Channel",
+                        "publishedAt": published_text,
+                    },
+                    "statistics": {"viewCount": "12000"},
                 },
-                "statistics": {"viewCount": "12000"},
-            }]}
+                {
+                    "id": "video456",
+                    "snippet": {
+                        "title": "Ancient tomb excavation in Egypt",
+                        "channelTitle": "World History",
+                        "publishedAt": published_text,
+                    },
+                    "statistics": {"viewCount": "9000"},
+                },
+            ]}
 
         with patch.dict("os.environ", {"YOUTUBE_API_KEY": "test-key"}):
             with patch("agents.research_agent._youtube_api_get", side_effect=fake_api):
@@ -133,7 +147,7 @@ class ResearchAgentV99Tests(unittest.TestCase):
         key = "HISTORY:Ancient tomb discovery"
         self.assertTrue(result["available"])
         self.assertEqual(result["status"], "available")
-        self.assertEqual(result["results"][key]["sampled_video_count"], 1)
+        self.assertEqual(result["results"][key]["sampled_video_count"], 2)
         self.assertEqual(result["results"][key]["videos"][0]["view_count"], 12000)
         self.assertGreater(result["results"][key]["demand_score"], 0)
 
