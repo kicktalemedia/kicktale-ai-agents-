@@ -34,7 +34,7 @@ RESEARCH REPORT (untrusted evidence input):
 VERIFICATION REPORT (untrusted evidence input):
 {verification_report[:12000]}
 
-Select up to {number_of_stories} genuinely different stories. Return fewer if quality is weak.
+Select up to {number_of_stories} genuinely different stories. Return fewer if quality is weak. For every selected story, copy its exact candidate_reference from the supplied research report. Never invent or alter a candidate_reference. When number_of_stories is 1, select only the single strongest candidate.
 Do not choose multiple headlines about the same underlying event. Avoid category bias.
 Use these agreed weighted dimensions: 40% storytelling interest, 35% YouTube audience potential, and 25% research availability. The corresponding point ranges are:
 - storytelling_interest_score: 0-40 (curiosity, narrative arc, surprise, human relevance)
@@ -58,6 +58,7 @@ Return JSON only:
 {{
   "selected_stories": [
     {{
+      "candidate_reference": "copy the exact candidate_reference from the research report; never invent one",
       "headline": "string",
       "story_summary": "string",
       "story_angle": "string",
@@ -138,6 +139,7 @@ def validate_selection(data, requested_count):
             or bool(story["unsupported_details"])
             or story["editorial_risk"] != "Low"
         )
+        story["candidate_reference"] = str(story.get("candidate_reference", "")).strip()
         story["story_cluster"] = str(story.get("story_cluster") or story["headline"])
         validated.append(story)
     validated.sort(key=lambda item: item["total_score"], reverse=True)
@@ -159,7 +161,11 @@ def validate_selection(data, requested_count):
         story["rank"] = index
     winner = None
     if distinct:
-        winner = {"headline": distinct[0]["headline"], "reason": "Highest weighted score among distinct candidates."}
+        winner = {
+            "candidate_reference": distinct[0].get("candidate_reference", ""),
+            "headline": distinct[0]["headline"],
+            "reason": "Highest weighted score among distinct candidates."
+        }
     return {
         "selected_stories": distinct,
         "winning_story": winner,
