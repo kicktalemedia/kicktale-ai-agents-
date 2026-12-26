@@ -20,7 +20,7 @@ class ScriptwriterRequest(BaseModel):
     story_summary: str = Field(min_length=20, max_length=12000)
     story_angle: str = Field(min_length=5, max_length=2000)
     hook_idea: str = Field(default="", max_length=1000)
-    # Retained for compatibility with earlier API clients; both formats are generated.
+    # Retained for API compatibility; KICKTALE currently generates Shorts only.
     target_duration: int = Field(default=55, ge=45, le=60)
     story_category: str = Field(default="UNIVERSAL", max_length=100)
     evidence_status: str = Field(default="UNVERIFIED", max_length=40)
