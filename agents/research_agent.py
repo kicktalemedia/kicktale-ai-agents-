@@ -278,7 +278,7 @@ def _signal_matches(text, signals):
     matches = set()
     for signal in signals:
         phrase = normalize_text(signal)
-        if phrase and re.search(r"\\b" + re.escape(phrase) + r"\\b", normalized):
+        if phrase and re.search(r"\b" + re.escape(phrase) + r"\b", normalized):
             matches.add(phrase)
     return matches
 
