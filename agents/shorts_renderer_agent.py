@@ -22,7 +22,7 @@ from agents.voiceover_agent import (
 )
 
 router = APIRouter()
-APP_VERSION = "11.0.0"
+APP_VERSION = "11.1.0"
 FFMPEG_TIMEOUT_SECONDS = 240
 MAX_ASSET_BYTES = 12 * 1024 * 1024
 MAX_TOTAL_ASSET_BYTES = 64 * 1024 * 1024
@@ -235,6 +235,36 @@ def select_scene_assets(stock_assets, scene_number):
     return candidates[0] if candidates else None
 
 
+def build_scene_video_filter(asset_type, scene_index):
+    """Apply gentle Ken Burns movement to stills while preserving real stock-video motion."""
+    base = (
+        "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
+        "crop=1080:1920,fps=30,setsar=1[prepared]"
+    )
+    if str(asset_type).upper() == "STOCK_VIDEO":
+        return (
+            base
+            + ";[prepared]format=yuv420p[base]"
+            + ";[base][1:v]overlay=0:0:format=auto,format=yuv420p[v]"
+        )
+
+    # Vary the crop's starting bias so adjacent still scenes do not all move identically.
+    x_biases = (0.38, 0.50, 0.62, 0.50)
+    y_biases = (0.46, 0.54, 0.50, 0.50)
+    position = (max(int(scene_index or 1) - 1, 0)) % len(x_biases)
+    x_bias = x_biases[position]
+    y_bias = y_biases[position]
+    return (
+        base
+        + ";[prepared]zoompan="
+        + "z='min(zoom+0.0007,1.08)':"
+        + f"x='(iw-iw/zoom)*{x_bias}':"
+        + f"y='(ih-ih/zoom)*{y_bias}':"
+        + "d=1:s=1080x1920:fps=30,format=yuv420p[base]"
+        + ";[base][1:v]overlay=0:0:format=auto,format=yuv420p[v]"
+    )
+
+
 def run_ffmpeg(command):
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=FFMPEG_TIMEOUT_SECONDS)
@@ -314,7 +344,7 @@ def render_shorts(request):
             command = [
                 ffmpeg, "-y", *input_args, "-i", str(caption_path), "-t", duration_arg,
                 "-filter_complex",
-                "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,setsar=1[base];[base][1:v]overlay=0:0:format=auto,format=yuv420p[v]",
+                build_scene_video_filter(asset_type, scene.get("scene_number", index)),
                 "-map", "[v]", "-an", "-c:v", "libx264", "-preset", "ultrafast",
                 "-crf", "24", "-r", "30", "-pix_fmt", "yuv420p", str(output_path),
             ]
