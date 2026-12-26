@@ -132,3 +132,43 @@ def test_tavily_extracted_article_content_is_used_when_publisher_blocks_fetch(mo
     attempts = result["source_collection_diagnostics"]["source_attempts"]
     assert attempts[0]["status"] == "inspected_tavily_content"
     assert attempts[0]["source_origin"] == "tavily_search"
+
+
+def test_gemini_query_planner_calls_native_api_without_nameerror(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    captured = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({
+                "candidates": [{
+                    "content": {"parts": [{
+                        "text": '{"queries":["NASA citizen science Matteo Paz discovery","Matteo Paz NASA award official"]}'
+                    }]}
+                }]
+            }).encode("utf-8")
+
+    def fake_urlopen(request, timeout):
+        captured["request"] = request
+        captured["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(story_verification, "urlopen", fake_urlopen)
+    queries, diagnostics = story_verification._gemini_research_queries({
+        "suggested_title": "Teen wins award using AI to find space discoveries",
+        "topic": "NASA space discoveries",
+        "story_summary": "A teenager used AI to identify potential discoveries in NASA data.",
+    })
+
+    assert len(queries) == 2
+    assert diagnostics["status"] == "ok"
+    assert captured["timeout"] == 25
+    assert captured["request"].full_url.endswith(":generateContent")
+

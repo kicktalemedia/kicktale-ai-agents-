@@ -10,6 +10,7 @@ import re
 import socket
 from datetime import datetime
 from urllib.parse import quote, urljoin, urlparse
+from urllib.request import Request, urlopen
 
 import feedparser
 import requests
