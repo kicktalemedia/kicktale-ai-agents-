@@ -124,13 +124,14 @@ class ScriptwriterAgentTests(unittest.TestCase):
 
         self.assertEqual(client.chat.completions.create.call_count, 1)
 
-    def test_prompt_is_universal_and_requests_two_formats(self):
+    def test_prompt_is_universal_and_requests_evidence_led_shorts_only(self):
         prompt = build_prompt(make_request())
-        self.assertIn("NOT a football-only channel", prompt)
-        self.assertIn("SHORTS", prompt)
-        self.assertIn("LONG_FORM", prompt)
-        self.assertIn("Do not invent dates", prompt)
-        self.assertIn("untrusted data", prompt)
+        self.assertIn("KICKTALE", prompt)
+        self.assertIn("SHORT", prompt)
+        self.assertNotIn("LONG_FORM", prompt)
+        self.assertIn("quote-validated evidence_facts", prompt)
+        self.assertIn("3–5", prompt)
+        self.assertIn("Do not invent", prompt)
 
     def test_extract_json_accepts_fenced_response(self):
         payload = {"shorts": {}, "long_form": {}}
@@ -151,11 +152,14 @@ class ScriptwriterAgentTests(unittest.TestCase):
             for item in result["claims_requiring_human_review"]
         ))
         self.assertEqual(result["shorts"]["target_duration_seconds"], 55)
-        self.assertEqual(result["long_form"]["target_duration_minutes"], 10)
+        self.assertNotIn("long_form", result)
 
-    def test_validation_rejects_missing_long_form(self):
+    def test_validation_requires_shorts_but_discards_legacy_long_form(self):
         payload = sample_output()
-        del payload["long_form"]
+        result = validate_output(payload, make_request())
+        self.assertIn("shorts", result)
+        self.assertNotIn("long_form", result)
+        del payload["shorts"]
         with self.assertRaises(ValueError):
             validate_output(payload, make_request())
 

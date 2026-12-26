@@ -163,6 +163,17 @@ Classify each claim as:
 - REPORTED when accessible secondary reporting supports it but the above test fails.
 - UNVERIFIED when the supplied text does not adequately support it.
 A .gov/.edu/.int domain is a source-type hint, not proof by itself.
+Also extract 5–10 useful concrete evidence_facts from the inspected articles when
+available. Prioritize exact numbers, quantities, names, methods, technical steps,
+findings, comparisons, outcomes and limitations that make the story understandable.
+For every evidence_fact, provide:
+- a concise factual statement,
+- verbatim_quote copied exactly from one supplied article's article_text,
+- supporting_urls containing only the exact supplied URL(s) where the fact is stated,
+- classification: CORROBORATED only when at least two distinct publisher domains
+  support the fact and at least one is a primary/institutional source; otherwise REPORTED.
+Do not create a fact if no exact supporting quote exists. Do not infer or combine
+details that the article text does not state. Keep quotes short and exact.
 Event date is not article publication date. Return a date only if the exact date
 of the underlying event/discovery is explicitly stated in supplied article text.
 Include a verbatim quote containing that date and the exact source URL.
@@ -172,6 +183,8 @@ Return JSON only:
 {{
  "claim_results":[{{"claim":"...","classification":"CORROBORATED|REPORTED|UNVERIFIED",
  "supporting_urls":["..."],"explanation":"..."}}],
+ "evidence_facts":[{{"fact":"specific factual detail","verbatim_quote":"exact quote copied from one article",
+ "supporting_urls":["exact supplied URL"],"classification":"CORROBORATED|REPORTED"}}],
  "original_event_date":"YYYY-MM-DD or null",
  "event_date_quote":"verbatim quote or empty",
  "event_date_source_url":"exact URL or empty",
@@ -237,6 +250,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "primary_sources": [],
             "sources": [],
             "claim_results": [],
+            "evidence_facts": [],
             "original_event_date": None,
             "event_date_quote": "",
             "event_date_source_url": "",
@@ -271,6 +285,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "primary_sources": [s["domain"] for s in inspected if s["primary_source"]],
             "sources": [{k: s[k] for k in ("title", "url", "domain", "primary_source")} for s in inspected],
             "claim_results": [],
+            "evidence_facts": [],
             "original_event_date": None,
             "event_date_quote": "",
             "event_date_source_url": "",
@@ -296,6 +311,32 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "classification": classification,
             "supporting_urls": urls,
             "explanation": _clean(result.get("explanation")),
+        })
+
+    evidence_facts = []
+    for item in report.get("evidence_facts", []):
+        if not isinstance(item, dict):
+            continue
+        quote = _clean(item.get("verbatim_quote"))
+        urls = [url for url in item.get("supporting_urls", []) if url in allowed_urls]
+        matching_sources = [
+            source for source in inspected
+            if source["url"] in urls and quote and quote in source["text"]
+        ]
+        if not quote or len(quote.split()) < 4 or not matching_sources:
+            continue
+        domains = {source["domain"] for source in matching_sources}
+        has_primary = any(source["primary_source"] for source in matching_sources)
+        classification = str(item.get("classification", "REPORTED")).upper()
+        if classification == "CORROBORATED" and not (len(domains) >= 2 and has_primary):
+            classification = "REPORTED"
+        if classification not in {"CORROBORATED", "REPORTED"}:
+            classification = "REPORTED"
+        evidence_facts.append({
+            "fact": _clean(item.get("fact")),
+            "verbatim_quote": quote,
+            "supporting_urls": [source["url"] for source in matching_sources],
+            "classification": classification,
         })
 
     event_date = report.get("original_event_date")
@@ -326,6 +367,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
         "primary_sources": sorted(primary_domains),
         "sources": [{k: s[k] for k in ("title", "url", "domain", "primary_source")} for s in inspected],
         "claim_results": verified_claims,
+        "evidence_facts": evidence_facts[:10],
         "original_event_date": event_date,
         "event_date_quote": quote if valid_date else "",
         "event_date_source_url": date_url if valid_date else "",
