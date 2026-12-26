@@ -135,5 +135,48 @@ class ResearchAgentV99Tests(unittest.TestCase):
         self.assertEqual(len(result), 2)
 
 
+    def test_truncated_groq_response_retries_with_larger_token_budget(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        truncated = SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason="length", message=SimpleNamespace(content=""))]
+        )
+        complete = SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"candidates": []}'))]
+        )
+        client = Mock()
+        client.chat.completions.create.side_effect = [truncated, complete]
+
+        with patch("agents.research_agent.time.sleep"):
+            result = research.request_ai_analysis(client, "system", "user")
+
+        self.assertEqual(result, {"candidates": []})
+        self.assertEqual(client.chat.completions.create.call_count, 2)
+        self.assertEqual(client.chat.completions.create.call_args_list[0].kwargs["max_tokens"], 2400)
+        self.assertEqual(client.chat.completions.create.call_args_list[1].kwargs["max_tokens"], 3600)
+
+    def test_groq_json_validation_error_retries_without_json_mode(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        complete = SimpleNamespace(
+            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"candidates": []}'))]
+        )
+        client = Mock()
+        client.chat.completions.create.side_effect = [
+            RuntimeError("400 json_validate_failed"),
+            complete,
+        ]
+
+        with patch("agents.research_agent.time.sleep"):
+            result = research.request_ai_analysis(client, "system", "user")
+
+        self.assertEqual(result, {"candidates": []})
+        self.assertEqual(client.chat.completions.create.call_count, 2)
+        self.assertIn("response_format", client.chat.completions.create.call_args_list[0].kwargs)
+        self.assertNotIn("response_format", client.chat.completions.create.call_args_list[1].kwargs)
+
+
 if __name__ == "__main__":
     unittest.main()
