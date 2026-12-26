@@ -211,7 +211,7 @@ def test_gemini_native_connection():
             "latency_seconds": round(time.monotonic() - started_at, 2),
             "http_status": error.code,
             "google_error_status": error_status,
-            "message": str(error_message).replace("\\n", " ")[:1000],
+            "message": str(error_message).replace("\n", " ")[:1000],
         }
     except (TimeoutError, socket.timeout) as error:
         return {
@@ -234,7 +234,7 @@ def test_gemini_native_connection():
             "latency_seconds": round(time.monotonic() - started_at, 2),
             "http_status": None,
             "error_type": type(reason).__name__,
-            "message": str(reason).replace("\\n", " ")[:500],
+            "message": str(reason).replace("\n", " ")[:500],
         }
     except Exception as error:
         return {
@@ -245,7 +245,7 @@ def test_gemini_native_connection():
             "latency_seconds": round(time.monotonic() - started_at, 2),
             "http_status": None,
             "error_type": type(error).__name__,
-            "message": str(error).replace("\\n", " ")[:500],
+            "message": str(error).replace("\n", " ")[:500],
         }
 
 
