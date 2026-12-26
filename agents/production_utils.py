@@ -463,6 +463,18 @@ def get_groq_client():
     return _ProviderClient(gemini_key, groq_key)
 
 
+def get_gemini_only_client():
+    """Return a Gemini-only client; never fall back to Groq."""
+    gemini_key = os.getenv("GEMINI_API_KEY")
+    if not gemini_key:
+        from fastapi import HTTPException
+        raise HTTPException(
+            status_code=503,
+            detail="Gemini is required for scriptwriting. Set GEMINI_API_KEY on the backend.",
+        )
+    return _ProviderClient(gemini_key, None)
+
+
 def extract_json_object(value):
     text = str(value or "").strip()
     fence = chr(96) * 3
