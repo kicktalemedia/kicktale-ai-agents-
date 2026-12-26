@@ -1,8 +1,10 @@
 import unittest
+from unittest.mock import patch
 
 from agents.research_agent import (
     build_story_selector_reports,
     match_selected_candidate,
+    run_dedicated_story_selection,
 )
 
 
@@ -50,6 +52,43 @@ class StorySelectorIntegrationTests(unittest.TestCase):
         self.assertIsNone(match_selected_candidate(
             self.candidates, {"candidate_reference": "candidate_999"}
         ))
+
+
+    @patch("agents.research_agent.select_stories")
+    def test_dedicated_selector_is_called_for_one_story(self, mocked_selector):
+        mocked_selector.return_value = {
+            "agent": "Universal Story Selector Agent",
+            "version": "2.0.0",
+            "status": "completed",
+            "selection": {
+                "selected_stories": [{
+                    "candidate_reference": "candidate_2",
+                    "headline": "A rewritten editorial headline",
+                    "storytelling_interest_score": 35,
+                    "audience_potential_score": 20,
+                    "research_availability_score": 18,
+                    "total_score": 73,
+                }],
+                "scoring_weights": {
+                    "storytelling_interest": 0.40,
+                    "audience_potential": 0.35,
+                    "research_availability": 0.25,
+                },
+            },
+        }
+        selected, report = run_dedicated_story_selection(self.candidates)
+        self.assertIs(selected, self.candidates[1])
+        self.assertEqual(report["selected_candidate_reference"], "candidate_2")
+        request = mocked_selector.call_args.args[0]
+        self.assertEqual(request.number_of_stories, 1)
+
+    @patch("agents.research_agent.select_stories")
+    def test_selector_failure_does_not_fall_back_to_top_ranked_candidate(self, mocked_selector):
+        mocked_selector.return_value = {
+            "selection": {"selected_stories": []}
+        }
+        with self.assertRaises(ValueError):
+            run_dedicated_story_selection(self.candidates)
 
     def test_missing_candidate_reference_is_rejected(self):
         build_story_selector_reports(self.candidates)
