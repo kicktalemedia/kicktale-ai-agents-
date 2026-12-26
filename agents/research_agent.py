@@ -669,10 +669,19 @@ def _candidate_tokens(candidate):
     return {word for word in text.split() if len(word) > 2 and word not in stop}
 
 
+def _candidate_trigrams(candidate):
+    words = normalize_text(candidate.get("topic", "") + " " + candidate.get("suggested_title", "")).split()
+    return {tuple(words[index:index + 3]) for index in range(max(0, len(words) - 2))}
+
+
 def _same_story_candidate(left, right):
     lt = normalize_text(left.get("topic", "") + " " + left.get("suggested_title", ""))
     rt = normalize_text(right.get("topic", "") + " " + right.get("suggested_title", ""))
-    if lt and rt and SequenceMatcher(None, lt, rt).ratio() >= 0.78:
+    if lt and rt and SequenceMatcher(None, lt, rt).ratio() >= 0.68:
+        return True
+    # A shared three-word entity phrase (e.g. "all white panda") can identify
+    # the same event even when publishers use substantially different headlines.
+    if _candidate_trigrams(left).intersection(_candidate_trigrams(right)):
         return True
     ls, rs = _candidate_tokens(left), _candidate_tokens(right)
     shared = ls.intersection(rs)
