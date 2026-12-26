@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from agents.production_utils import test_gemini_connection, test_gemini_native_connection
+from agents.production_utils import test_gemini_connection, test_gemini_native_connection, test_google_network_connection
 from agents.research_agent import router as research_router
 from agents.verification_agent import router as verification_router
 from agents.story_selector_agent import router as story_selector_router
@@ -17,7 +17,7 @@ from agents.video_production_agent import router as video_production_router
 from agents.quality_control_agent import router as quality_control_router
 from agents.shorts_renderer_agent import router as shorts_renderer_router
 
-APP_VERSION = "11.3.0"
+APP_VERSION = "11.4.0"
 
 app = FastAPI(
     title="KICKTALE AI Agents",
@@ -89,6 +89,7 @@ def home():
             "research": "/research-trends",
             "ai_provider_test": "/ai-provider-test",
             "ai_provider_native_test": "/ai-provider-native-test",
+            "google_network_test": "/google-network-test",
             "verification": "/verify-story",
             "story_selector": "/select-stories",
             "scriptwriter": "/write-script",
@@ -118,6 +119,12 @@ def ai_provider_test():
 def ai_provider_native_test():
     """Test Gemini using Google's native REST API, without Groq fallback."""
     return test_gemini_native_connection()
+
+
+@app.post("/google-network-test")
+def google_network_test():
+    """Check DNS, TCP, TLS, and HTTPS reachability to Google APIs without using an API key."""
+    return test_google_network_connection()
 
 
 @app.get("/health")

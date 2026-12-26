@@ -3,6 +3,7 @@ import os
 import re
 import time
 import socket
+import ssl
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -247,6 +248,107 @@ def test_gemini_native_connection():
             "error_type": type(error).__name__,
             "message": str(error).replace("\n", " ")[:500],
         }
+
+
+
+def test_google_network_connection():
+    """Diagnose DNS, TCP, TLS, and HTTPS reachability to Google's API host."""
+    host = "generativelanguage.googleapis.com"
+    port = 443
+    timeout = float(os.getenv("GOOGLE_NETWORK_TEST_TIMEOUT_SECONDS", "8"))
+    results = {}
+    addresses = []
+
+    started = time.monotonic()
+    try:
+        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        results["dns"] = {
+            "status": "ok",
+            "latency_seconds": round(time.monotonic() - started, 3),
+            "resolved_addresses": sorted({item[4][0] for item in addresses})[:5],
+        }
+    except Exception as error:
+        results["dns"] = {
+            "status": "error",
+            "latency_seconds": round(time.monotonic() - started, 3),
+            "error_type": type(error).__name__,
+            "message": str(error)[:300],
+        }
+        return {
+            "status": "error",
+            "host": host,
+            "checks": results,
+            "message": "DNS resolution failed before a connection to Google could be attempted.",
+        }
+
+    started = time.monotonic()
+    try:
+        with socket.create_connection((host, port), timeout=timeout) as tcp_socket:
+            results["tcp"] = {
+                "status": "ok",
+                "latency_seconds": round(time.monotonic() - started, 3),
+                "destination_port": port,
+            }
+            tls_started = time.monotonic()
+            context = ssl.create_default_context()
+            with context.wrap_socket(tcp_socket, server_hostname=host) as tls_socket:
+                results["tls"] = {
+                    "status": "ok",
+                    "latency_seconds": round(time.monotonic() - tls_started, 3),
+                    "tls_version": tls_socket.version(),
+                    "certificate_verified": True,
+                }
+    except Exception as error:
+        stage = "tls" if results.get("tcp", {}).get("status") == "ok" else "tcp"
+        results[stage] = {
+            "status": "error",
+            "latency_seconds": round(time.monotonic() - started, 3),
+            "error_type": type(error).__name__,
+            "message": str(error)[:300],
+        }
+        return {
+            "status": "error",
+            "host": host,
+            "checks": results,
+            "message": f"Google {stage.upper()} connectivity check failed.",
+        }
+
+    started = time.monotonic()
+    request = Request(f"https://{host}/", headers={"User-Agent": "KICKTALE-network-diagnostic"})
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            results["https"] = {
+                "status": "ok",
+                "latency_seconds": round(time.monotonic() - started, 3),
+                "http_status": response.status,
+            }
+    except HTTPError as error:
+        # Any HTTP response proves DNS, TCP, TLS, and HTTP connectivity worked.
+        results["https"] = {
+            "status": "ok",
+            "latency_seconds": round(time.monotonic() - started, 3),
+            "http_status": error.code,
+            "note": "Google returned an HTTP response; this connectivity check does not call an API method.",
+        }
+    except Exception as error:
+        results["https"] = {
+            "status": "error",
+            "latency_seconds": round(time.monotonic() - started, 3),
+            "error_type": type(error).__name__,
+            "message": str(error)[:300],
+        }
+
+    overall_ok = all(item.get("status") == "ok" for item in results.values())
+    return {
+        "status": "ok" if overall_ok else "error",
+        "host": host,
+        "checks": results,
+        "message": (
+            "Render can reach Google's API host over HTTPS."
+            if overall_ok
+            else "The network check identified a failing connection stage."
+        ),
+    }
 
 
 def get_groq_client():
