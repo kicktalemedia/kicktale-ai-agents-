@@ -70,6 +70,35 @@ class ResearchAgentV99Tests(unittest.TestCase):
         self.assertEqual(result["source_corroboration_status"], "single_source_only")
         self.assertEqual(result["primary_or_institutional_domains"], ["alexandercountync.gov"])
 
+    def test_trends_report_empty_data_separately_from_request_failure(self):
+        from unittest.mock import patch
+
+        class EmptyFrame:
+            empty = True
+
+        class EmptyTrendClient:
+            def __init__(self, **kwargs):
+                pass
+            def build_payload(self, **kwargs):
+                pass
+            def interest_over_time(self):
+                return EmptyFrame()
+
+        candidate = {"category": "HISTORY", "topic": "Ancient tomb discovery"}
+        with patch("pytrends.request.TrendReq", EmptyTrendClient):
+            result = research.get_google_trends_data([candidate], "NP")
+        self.assertFalse(result["available"])
+        self.assertEqual(result["status"], "no_search_interest_data")
+        self.assertEqual(result["diagnostics"]["attempted_keywords"], 1)
+
+    def test_category_discovery_queries_cover_underrepresented_story_types(self):
+        history = research.CATEGORY_RULES["HISTORY"]["queries"]
+        nature = research.CATEGORY_RULES["NATURE_AND_ANIMALS"]["queries"]
+        unbelievable = research.CATEGORY_RULES["UNBELIEVABLE_REAL_STORIES"]["queries"]
+        self.assertTrue(any("tomb" in query or "excavation" in query for query in history))
+        self.assertTrue(any("endangered" in query or "conservation" in query for query in nature))
+        self.assertTrue(any("rescue" in query or "survival" in query for query in unbelievable))
+
     def test_distinct_publishers_are_retained_as_separate_articles(self):
         articles = [
             {
