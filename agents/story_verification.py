@@ -185,9 +185,17 @@ def verify_story_candidate(candidate, groq_client, resolver):
     claims = (candidate.get("supported_claims") or [])[:1]
     queries = [topic] + [_clean(claim) for claim in claims if _clean(claim)]
     existing_domains = {
-        _domain(item.get("direct_url") or item.get("url", ""))
+        _domain(item.get("source_domain") or item.get("direct_url") or item.get("url", ""))
         for item in candidate.get("_related_articles", [])
-        if item.get("direct_url") or item.get("url")
+        if item.get("source_domain") or item.get("direct_url") or item.get("url")
+    }
+    existing_domains.discard("")
+    existing_domains.discard("news.google.com")
+    existing_domains = {
+        domain for domain in existing_domains
+        if not domain.endswith("googleusercontent.com")
+        and not domain.endswith("gstatic.com")
+        and not domain.endswith("googleapis.com")
     }
     found = {}
     for query in queries[:2]:
@@ -203,9 +211,11 @@ def verify_story_candidate(candidate, groq_client, resolver):
             continue
         attempts += 1
         direct_url, _, resolved = resolver(item["url"])
-        if not resolved and "news.google.com" in item["url"]:
+        # Never fetch a Google News wrapper as if it were the publisher article.
+        # Only inspect a verified direct publisher destination.
+        if not resolved or not direct_url or "news.google.com" in direct_url:
             continue
-        page = _safe_fetch(direct_url if resolved else item["url"])
+        page = _safe_fetch(direct_url)
         if not page or not _topic_match(candidate, page["title"] + " " + page["text"][:1200]):
             continue
         if page["domain"] in existing_domains:
