@@ -212,7 +212,8 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             continue
         attempts += 1
         direct_url = original_url
-        if "news.google.com" in urlparse(original_url).hostname if urlparse(original_url).hostname else False:
+        original_host = (urlparse(original_url).hostname or "").lower()
+        if original_host == "news.google.com" or original_host.endswith(".news.google.com"):
             resolved_url, _, resolved = resolver(original_url)
             if not resolved or not resolved_url or "news.google.com" in resolved_url:
                 continue
