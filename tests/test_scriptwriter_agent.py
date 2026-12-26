@@ -10,6 +10,7 @@ from agents.scriptwriter_agent import (
     build_prompt,
     create_script_completion,
     extract_json,
+    extract_verified_evidence,
     validate_output,
 )
 
@@ -129,9 +130,35 @@ class ScriptwriterAgentTests(unittest.TestCase):
         self.assertIn("KICKTALE", prompt)
         self.assertIn("SHORT", prompt)
         self.assertNotIn("LONG_FORM", prompt)
-        self.assertIn("quote-validated evidence_facts", prompt)
+        self.assertIn("verified_evidence_facts", prompt)
+        self.assertIn("MUST use", prompt)
         self.assertIn("3–5", prompt)
         self.assertIn("Do not invent", prompt)
+
+    def test_extracts_quote_validated_facts_from_nested_verification_report(self):
+        report = {
+            "independent_verification": {
+                "status": "reported",
+                "evidence_facts": [
+                    {
+                        "fact": "The model generated 51,200 crystal structures.",
+                        "verbatim_quote": "generated 51,200 possible crystal structures",
+                        "supporting_urls": ["https://example.edu/research"],
+                        "classification": "REPORTED"
+                    }
+                ]
+            }
+        }
+        facts = extract_verified_evidence(json.dumps(report))
+        self.assertEqual(len(facts), 1)
+        self.assertIn("51,200", facts[0]["fact"])
+        prompt = build_prompt(make_request(verification_report=json.dumps(report)))
+        self.assertIn("verified_evidence_facts", prompt)
+        self.assertIn("51,200", prompt)
+        self.assertIn("generated 51,200 possible crystal structures", prompt)
+
+    def test_empty_verification_report_produces_no_verified_facts(self):
+        self.assertEqual(extract_verified_evidence("No report supplied"), [])
 
     def test_extract_json_accepts_fenced_response(self):
         payload = {"shorts": {}, "long_form": {}}
