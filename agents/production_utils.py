@@ -97,7 +97,7 @@ def test_gemini_connection():
 
     from openai import OpenAI
     model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
-    timeout = float(os.getenv("GEMINI_TEST_TIMEOUT_SECONDS", "30"))
+    timeout = float(os.getenv("GEMINI_TEST_TIMEOUT_SECONDS", "90"))
     client = OpenAI(
         api_key=api_key,
         base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
@@ -106,11 +106,12 @@ def test_gemini_connection():
     )
     started_at = time.monotonic()
     try:
+        # Keep this minimal and use Gemini's default sampling settings.
+        # Gemini 3 models can behave poorly when temperature is overridden.
         response = client.chat.completions.create(
             model=model,
             messages=[{"role": "user", "content": "Reply with exactly: OK"}],
             max_tokens=16,
-            temperature=0,
         )
         return {
             "status": "ok",
@@ -129,6 +130,7 @@ def test_gemini_connection():
             "status_code": getattr(error, "status_code", None),
             "request_id": getattr(error, "request_id", None),
             "message": str(error).replace("\n", " ")[:500],
+            "cause_type": type(error.__cause__).__name__ if error.__cause__ else None,
         }
 
 
