@@ -32,6 +32,8 @@ class ElevenLabsVoiceoverTests(unittest.TestCase):
         self.assertEqual(result["voices"][0]["voice_id"], "voice-123")
         self.assertNotIn("test-key", str(result))
         self.assertEqual(get.call_args.kwargs["headers"]["xi-api-key"], "test-key")
+        self.assertEqual(get.call_args.args[0], "https://api.elevenlabs.io/v2/voices")
+        self.assertEqual(get.call_args.kwargs["params"]["page_size"], 100)
 
     @patch.dict(os.environ, {"ELEVENLABS_API_KEY": "test-key"})
     @patch("agents.voiceover_agent.requests.post")
