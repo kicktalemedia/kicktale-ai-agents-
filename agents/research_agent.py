@@ -674,12 +674,26 @@ def discover_story_candidates(client, articles):
 
 def _candidate_tokens(candidate):
     text = normalize_text(candidate.get("topic", "") + " " + candidate.get("suggested_title", ""))
-    stop = {"the", "a", "an", "in", "on", "of", "to", "and", "for", "with", "from", "how", "why", "new", "discovery", "mystery", "story"}
+    stop = {
+        "the", "a", "an", "in", "on", "of", "to", "and", "for", "with",
+        "from", "how", "why", "new", "discovery", "mystery", "story",
+        "study", "research", "scientist", "scientists", "reveals", "report",
+        "reports", "found", "finds", "announces", "could", "may", "says",
+        "according", "first", "latest", "after", "during", "about"
+    }
     return {word for word in text.split() if len(word) > 2 and word not in stop}
 
 
 def _candidate_trigrams(candidate):
-    words = normalize_text(candidate.get("topic", "") + " " + candidate.get("suggested_title", "")).split()
+    text = normalize_text(candidate.get("topic", "") + " " + candidate.get("suggested_title", ""))
+    stop = {
+        "the", "a", "an", "in", "on", "of", "to", "and", "for", "with",
+        "from", "how", "why", "new", "discovery", "mystery", "story",
+        "study", "research", "scientist", "scientists", "reveals", "report",
+        "reports", "found", "finds", "announces", "could", "may", "says",
+        "according", "first", "latest", "after", "during", "about"
+    }
+    words = [word for word in text.split() if word not in stop]
     return {tuple(words[index:index + 3]) for index in range(max(0, len(words) - 2))}
 
 
