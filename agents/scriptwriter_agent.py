@@ -4,7 +4,7 @@ import re
 
 from dotenv import load_dotenv
 from fastapi import APIRouter, HTTPException
-from groq import Groq, RateLimitError
+from groq import BadRequestError, Groq, RateLimitError
 from pydantic import BaseModel, Field
 
 load_dotenv()
@@ -249,6 +249,30 @@ def validate_output(data, request):
     return data
 
 
+def create_script_completion(client, messages):
+    """Try Groq JSON mode first; fall back only when its JSON validator rejects it."""
+    request_args = {
+        "model": GROQ_MODEL,
+        "messages": messages,
+        "temperature": 0.35,
+        "max_tokens": 7000,
+    }
+    try:
+        return client.chat.completions.create(
+            **request_args,
+            response_format={"type": "json_object"},
+        )
+    except BadRequestError as error:
+        body = getattr(error, "body", None)
+        error_info = body.get("error", {}) if isinstance(body, dict) else {}
+        error_code = error_info.get("code") if isinstance(error_info, dict) else None
+        if error_code != "json_validate_failed":
+            raise
+        # Some model responses fail Groq's constrained JSON validator. The prompt
+        # still requires JSON, and extract_json + validate_output enforce it locally.
+        return client.chat.completions.create(**request_args)
+
+
 @router.post("/write-script")
 def write_script(request: ScriptwriterRequest):
     api_key = os.getenv("GROQ_API_KEY")
@@ -256,22 +280,17 @@ def write_script(request: ScriptwriterRequest):
         raise HTTPException(status_code=500, detail="GROQ_API_KEY is not configured.")
     client = Groq(api_key=api_key)
     try:
-        response = client.chat.completions.create(
-            model=GROQ_MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are KICKTALE's universal cinematic storyteller. "
-                        "Accuracy comes before drama. Return valid JSON only."
-                    )
-                },
-                {"role": "user", "content": build_prompt(request)}
-            ],
-            temperature=0.35,
-            max_tokens=7000,
-            response_format={"type": "json_object"}
-        )
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are KICKTALE's universal cinematic storyteller. "
+                    "Accuracy comes before drama. Return valid JSON only."
+                )
+            },
+            {"role": "user", "content": build_prompt(request)}
+        ]
+        response = create_script_completion(client, messages)
         result = validate_output(
             extract_json(response.choices[0].message.content),
             request

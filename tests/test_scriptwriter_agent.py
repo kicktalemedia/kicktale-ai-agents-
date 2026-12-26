@@ -1,9 +1,14 @@
 import json
 import unittest
+from unittest.mock import Mock
+
+import httpx
+from groq import BadRequestError
 
 from agents.scriptwriter_agent import (
     ScriptwriterRequest,
     build_prompt,
+    create_script_completion,
     extract_json,
     validate_output,
 )
@@ -80,6 +85,45 @@ def sample_output(evidence_status="REPORTED"):
 
 
 class ScriptwriterAgentTests(unittest.TestCase):
+
+    def test_json_validation_error_retries_without_response_format(self):
+        error = BadRequestError(
+            "Groq JSON validation failed",
+            response=httpx.Response(
+                400,
+                request=httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+            ),
+            body={"error": {"code": "json_validate_failed"}}
+        )
+        client = Mock()
+        client.chat.completions.create.side_effect = [error, "fallback-response"]
+
+        result = create_script_completion(client, [{"role": "user", "content": "Return JSON"}])
+
+        self.assertEqual(result, "fallback-response")
+        self.assertEqual(client.chat.completions.create.call_count, 2)
+        first_call = client.chat.completions.create.call_args_list[0]
+        second_call = client.chat.completions.create.call_args_list[1]
+        self.assertEqual(first_call.kwargs["response_format"], {"type": "json_object"})
+        self.assertNotIn("response_format", second_call.kwargs)
+
+    def test_non_json_bad_request_is_not_retried(self):
+        error = BadRequestError(
+            "Other Groq request error",
+            response=httpx.Response(
+                400,
+                request=httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
+            ),
+            body={"error": {"code": "invalid_request"}}
+        )
+        client = Mock()
+        client.chat.completions.create.side_effect = error
+
+        with self.assertRaises(BadRequestError):
+            create_script_completion(client, [{"role": "user", "content": "Return JSON"}])
+
+        self.assertEqual(client.chat.completions.create.call_count, 1)
+
     def test_prompt_is_universal_and_requests_two_formats(self):
         prompt = build_prompt(make_request())
         self.assertIn("NOT a football-only channel", prompt)
