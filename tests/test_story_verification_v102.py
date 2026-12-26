@@ -20,6 +20,49 @@ class StoryVerificationV102Tests(unittest.TestCase):
         self.assertEqual(result["status"], "insufficient_evidence")
         self.assertIsNone(result["original_event_date"])
 
+    def test_selected_candidate_sources_are_inspected_before_supplemental_search(self):
+        candidate = {
+            "topic": "A newly discovered ancient tomb",
+            "supported_claims": ["Archaeologists documented a newly discovered tomb"],
+            "_related_articles": [{
+                "url": "https://example.org/ancient-tomb-report",
+                "source": "Example Archaeology",
+            }],
+        }
+        page = {
+            "url": "https://example.org/ancient-tomb-report",
+            "domain": "example.org",
+            "title": "A newly discovered ancient tomb",
+            "text": (
+                "Archaeologists uncovered a stone burial chamber. "
+                "The chamber contained three carved objects. "
+                "Researchers documented the entrance with a measured survey."
+            ),
+        }
+        report = {
+            "claim_results": [{
+                "claim": "A tomb was discovered",
+                "classification": "REPORTED",
+                "supporting_urls": ["https://example.org/ancient-tomb-report"],
+                "explanation": "The inspected article describes the discovery.",
+            }],
+            "evidence_facts": [
+                {"fact": "Archaeologists uncovered a stone burial chamber.", "verbatim_quote": "Archaeologists uncovered a stone burial chamber.", "supporting_urls": ["https://example.org/ancient-tomb-report"], "classification": "REPORTED"},
+                {"fact": "The chamber contained three carved objects.", "verbatim_quote": "The chamber contained three carved objects.", "supporting_urls": ["https://example.org/ancient-tomb-report"], "classification": "REPORTED"},
+                {"fact": "Researchers documented the entrance with a measured survey.", "verbatim_quote": "Researchers documented the entrance with a measured survey.", "supporting_urls": ["https://example.org/ancient-tomb-report"], "classification": "REPORTED"},
+            ],
+            "overall_notes": "Three exact facts were extracted from the selected candidate source.",
+        }
+        with patch("agents.story_verification._safe_fetch", return_value=page), \\
+             patch("agents.story_verification._search_news", return_value=[]):
+            result = verify_story_candidate(
+                candidate, object(), lambda url: (url, "example.org", False),
+                ai_requester=lambda client, system, prompt: report,
+            )
+        self.assertEqual(result["evidence_facts_count"], 3)
+        self.assertTrue(result["script_ready"])
+        self.assertEqual(result["sources_inspected"], 1)
+
     def test_generic_alcatraz_prison_video_does_not_match_ebensburg_jail(self):
         candidate = {
             "topic": "Ebensburg's Old Stone Jail draws ghost hunters and history buffs",
