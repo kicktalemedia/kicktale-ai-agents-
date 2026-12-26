@@ -19,6 +19,28 @@ class StoryVerificationV102Tests(unittest.TestCase):
             )
         self.assertEqual(result["status"], "insufficient_evidence")
         self.assertIsNone(result["original_event_date"])
+        self.assertIn("source_collection_diagnostics", result)
+        self.assertEqual(result["source_collection_diagnostics"]["sources_inspected"], 0)
+
+    def test_failed_candidate_source_reports_fetch_failure(self):
+        candidate = {
+            "topic": "A newly discovered ancient tomb",
+            "_related_articles": [{
+                "url": "https://example.org/tomb-report",
+                "source": "Example Archaeology",
+            }],
+        }
+        with patch("agents.story_verification._safe_fetch", return_value=None):
+            with patch("agents.story_verification._search_news", return_value=[]):
+                result = verify_story_candidate(
+                    candidate,
+                    object(),
+                    lambda url: (url, "example.org", False),
+                )
+        diagnostics = result["source_collection_diagnostics"]
+        self.assertEqual(diagnostics["candidate_sources_attempted"], 1)
+        self.assertEqual(diagnostics["rejection_counts"]["fetch_failed_or_unreadable"], 1)
+        self.assertEqual(diagnostics["source_attempts"][0]["status"], "fetch_failed_or_unreadable")
 
     def test_selected_candidate_sources_are_inspected_before_supplemental_search(self):
         candidate = {
