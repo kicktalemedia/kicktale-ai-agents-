@@ -847,7 +847,7 @@ def youtube_video_relevance(candidate, video_title):
     # Require at least one story-specific term as well as generic category
     # overlap. This rejects, for example, Alcatraz videos for an Ebensburg jail.
     noise = YOUTUBE_NOISE_TERMS.intersection(video_tokens)
-    if noise and len(distinctive_shared) < 2:
+    if noise:
         return 0
     return round(min(100, overlap * 100), 1)
 
