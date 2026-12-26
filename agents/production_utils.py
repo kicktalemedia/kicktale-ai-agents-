@@ -526,6 +526,138 @@ def word_count(text):
     return len(re.findall(r"\b[\w’'-]+\b", str(text or "")))
 
 
+def test_gemini_stream_generation(model_override=None):
+    """Probe Gemini streaming generation and capture Google's HTTP error details."""
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        return {
+            "status": "not_configured",
+            "provider": "Gemini",
+            "check": "stream_generation_probe",
+            "message": "GEMINI_API_KEY is not configured on the backend.",
+        }
+
+    model = (model_override or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")).strip()
+    timeout = float(os.getenv("GEMINI_STREAM_TEST_TIMEOUT_SECONDS", "30"))
+    endpoint = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{quote(model, safe='')}:streamGenerateContent?alt=sse"
+    )
+    payload = {
+        "contents": [{"parts": [{"text": "Reply with only the word OK."}]}],
+        "generationConfig": {"maxOutputTokens": 8},
+    }
+    request = Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+            "Accept": "text/event-stream",
+            "User-Agent": "KICKTALE-stream-generation-diagnostic",
+        },
+        method="POST",
+    )
+    started_at = time.monotonic()
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            headers_at = time.monotonic()
+            first_text = ""
+            event_count = 0
+            for raw_line in response:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                data_text = line[5:].strip()
+                if not data_text or data_text == "[DONE]":
+                    continue
+                event_count += 1
+                try:
+                    chunk = json.loads(data_text)
+                except json.JSONDecodeError:
+                    continue
+                candidates = chunk.get("candidates") or []
+                if candidates:
+                    parts = candidates[0].get("content", {}).get("parts", [])
+                    first_text += "".join(
+                        part.get("text", "") for part in parts if isinstance(part, dict)
+                    )
+                if first_text.strip():
+                    break
+            return {
+                "status": "ok" if first_text.strip() else "incomplete",
+                "provider": "Gemini",
+                "check": "stream_generation_probe",
+                "api": "native_streamGenerateContent",
+                "model": model,
+                "http_status": getattr(response, "status", 200),
+                "time_to_response_headers_seconds": round(headers_at - started_at, 2),
+                "time_to_first_text_seconds": round(time.monotonic() - started_at, 2),
+                "stream_events_read": event_count,
+                "response": first_text.strip()[:100],
+            }
+    except HTTPError as error:
+        raw_body = error.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(raw_body)
+            details = parsed.get("error", {})
+            error_message = details.get("message") or raw_body
+            error_status = details.get("status")
+            error_code = details.get("code")
+        except (json.JSONDecodeError, AttributeError):
+            error_message, error_status, error_code = raw_body or str(error), None, None
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "check": "stream_generation_probe",
+            "api": "native_streamGenerateContent",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": error.code,
+            "google_error_status": error_status,
+            "google_error_code": error_code,
+            "message": str(error_message).replace("\\n", " ")[:1000],
+        }
+    except (TimeoutError, socket.timeout) as error:
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "check": "stream_generation_probe",
+            "api": "native_streamGenerateContent",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": None,
+            "error_type": type(error).__name__,
+            "timeout_seconds": timeout,
+            "message": "Google did not return a streaming generation response before the diagnostic timeout.",
+        }
+    except URLError as error:
+        reason = getattr(error, "reason", error)
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "check": "stream_generation_probe",
+            "api": "native_streamGenerateContent",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": None,
+            "error_type": type(reason).__name__,
+            "message": str(reason).replace("\\n", " ")[:500],
+        }
+    except Exception as error:
+        return {
+            "status": "error",
+            "provider": "Gemini",
+            "check": "stream_generation_probe",
+            "api": "native_streamGenerateContent",
+            "model": model,
+            "latency_seconds": round(time.monotonic() - started_at, 2),
+            "http_status": None,
+            "error_type": type(error).__name__,
+            "message": str(error).replace("\\n", " ")[:500],
+        }
+
+
 def test_gemini_generation_smoke(model_override=None):
     """Send one tiny native generateContent request with a short diagnostic timeout."""
     api_key = os.getenv("GEMINI_API_KEY")
