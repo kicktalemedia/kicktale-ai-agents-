@@ -211,21 +211,56 @@ Return JSON only:
 
 
 def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, rate_limit_exception_types=()):
-    """Gather independently published article text and validate model citations."""
+    """Gather source-grounded evidence and explain every source collection outcome."""
     topic = _clean(candidate.get("topic") or candidate.get("trend_keyword"))
     claims = (candidate.get("supported_claims") or [])[:1]
     queries = [topic] + [_clean(claim) for claim in claims if _clean(claim)]
-    # Start with the exact articles that caused Research to select this candidate.
-    # Previously these domains were excluded, so the verifier could ignore the
-    # strongest source material and rely only on a fresh Google News search.
     inspected = []
     candidate_sources = candidate.get("_related_articles", []) or []
     attempts = 0
+    source_attempts = []
+    search_diagnostics = []
+    rejection_counts = {}
+
+    def record(status, url="", publisher="", title="", domain="", stage="candidate_source"):
+        if status not in {"inspected"}:
+            rejection_counts[status] = rejection_counts.get(status, 0) + 1
+        source_attempts.append({
+            "stage": stage,
+            "status": status,
+            "publisher": _clean(publisher),
+            "title": _clean(title),
+            "url": url,
+            "domain": domain,
+        })
+
+    def diagnostics():
+        return {
+            "candidate_source_count": len(candidate_sources),
+            "candidate_sources_attempted": sum(1 for item in source_attempts if item["stage"] == "candidate_source"),
+            "search_queries": search_diagnostics,
+            "search_results_found": sum(item["results_found"] for item in search_diagnostics),
+            "supplemental_sources_attempted": sum(1 for item in source_attempts if item["stage"] == "supplemental_search"),
+            "sources_inspected": len(inspected),
+            "rejection_counts": rejection_counts,
+            "source_attempts": source_attempts[:30],
+            "diagnostic_note": (
+                "Search results are discovery leads only. A source is inspected only after its publisher page "
+                "is fetched, readable, relevant to the candidate, and not a duplicate publisher domain."
+            ),
+        }
+
+    # Inspect the original articles attached to the selected research candidate first.
     for item in candidate_sources:
-        if attempts >= MAX_EVIDENCE_SOURCES or len(inspected) >= MAX_EVIDENCE_SOURCES:
+        if len(inspected) >= MAX_EVIDENCE_SOURCES or attempts >= MAX_EVIDENCE_SOURCES:
             break
+        if not isinstance(item, dict):
+            record("invalid_candidate_source")
+            continue
         original_url = _clean(item.get("direct_url") or item.get("url"))
+        publisher = item.get("source") or item.get("publisher") or ""
         if not original_url:
+            record("missing_url", publisher=publisher)
             continue
         attempts += 1
         direct_url = original_url
@@ -233,48 +268,63 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
         if original_host == "news.google.com" or original_host.endswith(".news.google.com"):
             resolved_url, _, resolved = resolver(original_url)
             if not resolved or not resolved_url or "news.google.com" in resolved_url:
+                record("redirect_unresolved", url=original_url, publisher=publisher)
                 continue
             direct_url = resolved_url
         page = _safe_fetch(direct_url)
         if not page:
+            record("fetch_failed_or_unreadable", url=direct_url, publisher=publisher)
             continue
         if not _topic_match(candidate, page["title"] + " " + page["text"][:1800]):
+            record("topic_mismatch", url=page["url"], publisher=publisher, title=page["title"], domain=page["domain"])
             continue
         if page["domain"] in {source["domain"] for source in inspected}:
+            record("duplicate_publisher_domain", url=page["url"], publisher=publisher, title=page["title"], domain=page["domain"])
             continue
         inspected.append({
             **page,
-            "publisher": _clean(item.get("source") or item.get("publisher") or page["domain"]),
+            "publisher": _clean(publisher or page["domain"]),
             "primary_source": _primary_source(page["domain"]),
         })
+        record("inspected", url=page["url"], publisher=publisher or page["domain"], title=page["title"], domain=page["domain"])
 
-    # Supplement original candidate articles with independent coverage. Keep
-    # a one-year window so historical discoveries are not silently discarded.
+    # Search a one-year window for additional reporting, including older discoveries.
     found = {}
     for query in queries[:2]:
-        for item in _search_news(query, days_back=365):
+        results = _search_news(query, days_back=365)
+        search_diagnostics.append({"query": query, "lookback_days": 365, "results_found": len(results)})
+        for item in results:
             found.setdefault(item["url"], item)
 
     for item in found.values():
         if attempts >= MAX_SEARCH_CANDIDATES + MAX_EVIDENCE_SOURCES or len(inspected) >= MAX_EVIDENCE_SOURCES:
             break
         if not _topic_match(candidate, item["title"]):
+            record("search_title_topic_mismatch", url=item["url"], publisher=item.get("publisher"), title=item["title"], stage="supplemental_search")
             continue
         attempts += 1
         direct_url, _, resolved = resolver(item["url"])
         if not resolved or not direct_url or "news.google.com" in direct_url:
+            record("redirect_unresolved", url=item["url"], publisher=item.get("publisher"), title=item["title"], stage="supplemental_search")
             continue
         page = _safe_fetch(direct_url)
-        if not page or not _topic_match(candidate, page["title"] + " " + page["text"][:1800]):
+        if not page:
+            record("fetch_failed_or_unreadable", url=direct_url, publisher=item.get("publisher"), title=item["title"], stage="supplemental_search")
+            continue
+        if not _topic_match(candidate, page["title"] + " " + page["text"][:1800]):
+            record("article_topic_mismatch", url=page["url"], publisher=item.get("publisher"), title=page["title"], domain=page["domain"], stage="supplemental_search")
             continue
         if page["domain"] in {source["domain"] for source in inspected}:
+            record("duplicate_publisher_domain", url=page["url"], publisher=item.get("publisher"), title=page["title"], domain=page["domain"], stage="supplemental_search")
             continue
         inspected.append({
             **page,
             "publisher": item["publisher"],
             "primary_source": _primary_source(page["domain"]),
         })
+        record("inspected", url=page["url"], publisher=item.get("publisher"), title=page["title"], domain=page["domain"], stage="supplemental_search")
 
+    source_diagnostics = diagnostics()
     if not inspected:
         return {
             "status": "insufficient_evidence",
@@ -292,7 +342,8 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "event_date_quote": "",
             "event_date_source_url": "",
             "event_date_status": "not_established",
-            "note": "No independent publisher article text could be inspected.",
+            "source_collection_diagnostics": source_diagnostics,
+            "note": "No publisher article passed collection checks. Review source_collection_diagnostics to see whether links were missing, redirects failed, pages were unreadable, or relevance matching rejected them.",
         }
 
     try:
@@ -331,6 +382,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
             "event_date_quote": "",
             "event_date_source_url": "",
             "event_date_status": "not_established",
+            "source_collection_diagnostics": source_diagnostics,
             "note": f"Article text was inspected, but claim analysis failed ({type(error).__name__}).",
         }
 
@@ -397,8 +449,6 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
 
     classifications = [item["classification"] for item in verified_claims]
     corroborated_facts = [item for item in evidence_facts if item["classification"] == "CORROBORATED"]
-    # Evidence readiness is based on quote-validated facts, not merely a broad claim label.
-    # Three concrete facts is the minimum editorial threshold for a 50–55 second Short.
     if len(evidence_facts) >= 3 and classifications and all(x == "CORROBORATED" for x in classifications):
         status = "corroborated"
     elif len(evidence_facts) >= 3:
@@ -426,5 +476,7 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
         "event_date_quote": quote if valid_date else "",
         "event_date_source_url": date_url if valid_date else "",
         "event_date_status": "explicitly_supported" if valid_date else "not_established",
+        "source_collection_diagnostics": source_diagnostics,
         "note": _clean(report.get("overall_notes")),
     }
+
