@@ -242,14 +242,14 @@ def _publisher_urls_from_google_page(page_url, page_html):
 
     # Explicit canonical and Open Graph destinations.
     candidates.extend(html.unescape(value) for value in re.findall(
-        r'<(?:link|meta)[^>]+(?:href|content)=["\\']([^"\\']+)["\\'][^>]*>',
+        r"""<(?:link|meta)[^>]+(?:href|content)=["']([^"']+)["'][^>]*>""",
         page_html,
         flags=re.IGNORECASE
     ))
 
     # Publisher URLs embedded in anchors or serialized page state.
     candidates.extend(html.unescape(value) for value in re.findall(
-        r'''(?:href|url|canonicalUrl|originalUrl)["'\\s:=]+(https?://[^"'\\s<>\\]+)''',
+        r"""(?:href|url|canonicalUrl|originalUrl)["'\s:=]+(https?://[^"'\s<>]+)""",
         page_html,
         flags=re.IGNORECASE
     ))
@@ -265,7 +265,7 @@ def _publisher_urls_from_google_page(page_url, page_html):
             decoded = base64.urlsafe_b64decode(padded).decode("utf-8", errors="ignore")
         except Exception:
             continue
-        candidates.extend(re.findall(r"https?://[^\\s\\x00-\\x1f\\\"'<>]+", decoded))
+        candidates.extend(re.findall(r"""https?://[^\s\x00-\x1f"'<>]+""", decoded))
 
     for candidate in candidates:
         candidate = candidate.rstrip(".,);]")
