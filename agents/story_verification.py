@@ -135,6 +135,7 @@ If you cannot find reliable sources for this exact event, say so clearly.
             "source": domain,
             "domain": domain,
             "source_domain": domain,
+            "url_resolution_status": "already_direct",
             "source_origin": "gemini_google_search",
         })
         if len(sources) >= 8:
