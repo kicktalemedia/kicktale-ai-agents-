@@ -1497,13 +1497,13 @@ def calculate_candidate_metrics(candidate, youtube_data):
 
     # Use a publisher article URL only if redirect resolution succeeded.
     candidate["source_urls"] = [
-        a.get("direct_url") or a["url"] for a in related_articles
+        a.get("direct_url") or a.get("url", "") for a in related_articles
     ]
     candidate["source_publishers"] = [
         {
             "publisher": a["source"],
             "domain": a["source_domain"],
-            "url": a.get("direct_url") or a["url"],
+            "url": a.get("direct_url") or a.get("url", ""),
             "url_resolution_status": a.get("url_resolution_status", "unknown")
         }
         for a in related_articles
