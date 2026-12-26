@@ -240,6 +240,11 @@ def list_elevenlabs_voices():
 @router.post("/generate-voiceover")
 def generate_voiceover_audio(request: AudioGenerationRequest):
     """Generate a single MP3/PCM voiceover and return a downloadable audio stream."""
+    if request.output_format not in ELEVENLABS_ALLOWED_FORMATS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported output_format. Choose one of: {', '.join(sorted(ELEVENLABS_ALLOWED_FORMATS))}.",
+        )
     audio = synthesize_audio(request, get_elevenlabs_api_key())
     media_type = "audio/mpeg" if request.output_format.startswith("mp3") else "application/octet-stream"
     extension = "mp3" if request.output_format.startswith("mp3") else "pcm"
@@ -276,8 +281,8 @@ def generate_approved_voiceovers(request: ApprovedVoiceoverWorkflowRequest):
     """Generate Shorts and long-form audio together after explicit human approval."""
     if not request.human_approved:
         raise HTTPException(status_code=409, detail="Human approval is required. Review the scripts and set human_approved to true before generating audio.")
-    if not request.output_format.startswith("mp3"):
-        raise HTTPException(status_code=422, detail="The paired voiceover workflow currently packages MP3 audio only.")
+    if request.output_format not in {"mp3_44100_128", "mp3_44100_192"}:
+        raise HTTPException(status_code=422, detail="The paired voiceover workflow supports mp3_44100_128 or mp3_44100_192.")
     narrations = extract_approved_script_narrations(request.scripts)
     api_key = get_elevenlabs_api_key()
     generated = {}
