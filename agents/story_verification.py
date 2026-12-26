@@ -1,0 +1,316 @@
+"""Universal story evidence research for KICKTALE v10.2.0.
+
+Search-result snippets are discovery leads only. A source is counted only after
+its publisher page is fetched and readable article text is extracted.
+"""
+import ipaddress
+import json
+import os
+import re
+import socket
+from datetime import datetime
+from urllib.parse import quote, urljoin, urlparse
+
+import feedparser
+import requests
+from bs4 import BeautifulSoup
+
+
+USER_AGENT = "Mozilla/5.0 (compatible; KICKTALEStoryResearch/10.2)"
+MAX_REDIRECTS = 5
+PAGE_TIMEOUT = 5
+MAX_SEARCH_CANDIDATES = 8
+MAX_EVIDENCE_SOURCES = 4
+MAX_PAGE_TEXT = 5000
+
+GENERIC_TOPIC_WORDS = {
+    "the", "and", "for", "with", "from", "about", "after", "before", "new",
+    "story", "report", "news", "discovery", "reveals", "found", "finds",
+    "study", "research", "scientist", "scientists", "history", "historical",
+    "mystery", "mysterious", "haunted", "ghost", "jail", "prison", "tour",
+    "tours", "animal", "animals", "wildlife", "species", "planet", "space",
+    "ancient", "roman", "egyptian", "survived", "survival", "unusual",
+}
+
+
+def _clean(value):
+    value = re.sub(r"<[^>]+>", " ", str(value or ""))
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _domain(url):
+    return (urlparse(url).hostname or "").lower().removeprefix("www.")
+
+
+def _is_public_host(host):
+    if not host or host.lower() == "localhost":
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        pass
+    try:
+        addresses = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        return bool(addresses) and all(
+            ipaddress.ip_address(item[4][0]).is_global for item in addresses
+        )
+    except (OSError, ValueError):
+        return False
+
+
+def _safe_fetch(url):
+    """Fetch public HTML and validate every redirect destination."""
+    current = url
+    for _ in range(MAX_REDIRECTS + 1):
+        parsed = urlparse(current)
+        if parsed.scheme not in {"http", "https"} or not _is_public_host(parsed.hostname):
+            return None
+        try:
+            response = requests.get(
+                current,
+                headers={"User-Agent": USER_AGENT},
+                timeout=PAGE_TIMEOUT,
+                allow_redirects=False,
+            )
+        except requests.RequestException:
+            return None
+        if response.status_code in {301, 302, 303, 307, 308}:
+            location = response.headers.get("Location")
+            if not location:
+                return None
+            current = urljoin(current, location)
+            continue
+        if response.status_code != 200:
+            return None
+        if "text/html" not in response.headers.get("Content-Type", "").lower():
+            return None
+        soup = BeautifulSoup(response.text, "html.parser")
+        for node in soup(["script", "style", "nav", "footer", "header", "aside", "form"]):
+            node.decompose()
+        title = _clean(soup.title.get_text(" ", strip=True)) if soup.title else ""
+        paragraphs = [_clean(p.get_text(" ", strip=True)) for p in soup.find_all("p")]
+        body = " ".join(p for p in paragraphs if len(p) >= 45)
+        if not body:
+            body = _clean(soup.get_text(" ", strip=True))
+        if len(body) < 120:
+            return None
+        return {"url": current, "domain": _domain(current), "title": title, "text": body[:MAX_PAGE_TEXT]}
+    return None
+
+
+def _search_news(query, days_back=90):
+    url = (
+        "https://news.google.com/rss/search?q="
+        + quote(query + f" when:{days_back}d")
+        + "&hl=en-US&gl=US&ceid=US:en"
+    )
+    try:
+        feed = feedparser.parse(url)
+    except Exception:
+        return []
+    results = []
+    for entry in getattr(feed, "entries", [])[:12]:
+        title = _clean(entry.get("title"))
+        link = _clean(entry.get("link"))
+        source = entry.get("source", {})
+        publisher = _clean(source.get("title", "")) if hasattr(source, "get") else ""
+        if title and link:
+            results.append({"title": title, "url": link, "publisher": publisher})
+    return results
+
+
+def _primary_source(domain):
+    # This is a source-type hint, not proof that a claim is true.
+    return (
+        domain.endswith(".gov") or domain.endswith(".edu")
+        or domain.endswith(".gov.uk") or domain.endswith(".gov.au")
+        or domain.endswith(".gov.in") or domain.endswith(".int")
+        or domain in {"nasa.gov", "esa.int", "noaa.gov", "who.int", "un.org"}
+    )
+
+
+def _topic_match(candidate, title):
+    topic = _clean(candidate.get("topic") or candidate.get("trend_keyword")).lower()
+    words = set(re.findall(r"[a-z0-9]{3,}", topic))
+    words -= GENERIC_TOPIC_WORDS
+    title_words = set(re.findall(r"[a-z0-9]{3,}", _clean(title).lower()))
+    shared = words.intersection(title_words)
+    return len(shared) >= 1 and len(words) >= 1
+
+
+def _build_prompt(candidate, sources):
+    claims = (candidate.get("supported_claims") or [])[:3]
+    if not claims:
+        claims = [_clean(candidate.get("story_summary") or candidate.get("topic"))]
+    material = [{
+        "publisher": s["domain"],
+        "title": s["title"],
+        "url": s["url"],
+        "primary_source": s["primary_source"],
+        "article_text": s["text"][:2400],
+    } for s in sources]
+    return f"""
+You are KICKTALE's universal story evidence analyst.
+Topic: {candidate.get("topic", "")}
+Claims: {json.dumps(claims, ensure_ascii=False)}
+Inspected publisher articles: {json.dumps(material, ensure_ascii=False)}
+
+Use ONLY the supplied article text. Search-result snippets are not evidence.
+Classify each claim as:
+- CORROBORATED only when at least two distinct publisher domains support it,
+  including at least one primary/institutional source.
+- REPORTED when accessible secondary reporting supports it but the above test fails.
+- UNVERIFIED when the supplied text does not adequately support it.
+A .gov/.edu/.int domain is a source-type hint, not proof by itself.
+Event date is not article publication date. Return a date only if the exact date
+of the underlying event/discovery is explicitly stated in supplied article text.
+Include a verbatim quote containing that date and the exact source URL.
+Never infer a date from relative wording or publication timestamps.
+Supporting URLs must exactly match supplied URLs.
+Return JSON only:
+{{
+ "claim_results":[{{"claim":"...","classification":"CORROBORATED|REPORTED|UNVERIFIED",
+ "supporting_urls":["..."],"explanation":"..."}}],
+ "original_event_date":"YYYY-MM-DD or null",
+ "event_date_quote":"verbatim quote or empty",
+ "event_date_source_url":"exact URL or empty",
+ "overall_notes":"..."
+}}
+"""
+
+
+def verify_story_candidate(candidate, groq_client, resolver):
+    """Gather independently published article text and validate model citations."""
+    topic = _clean(candidate.get("topic") or candidate.get("trend_keyword"))
+    claims = (candidate.get("supported_claims") or [])[:1]
+    queries = [topic] + [_clean(claim) for claim in claims if _clean(claim)]
+    existing_domains = {
+        _domain(item.get("direct_url") or item.get("url", ""))
+        for item in candidate.get("_related_articles", [])
+        if item.get("direct_url") or item.get("url")
+    }
+    found = {}
+    for query in queries[:2]:
+        for item in _search_news(query):
+            found.setdefault(item["url"], item)
+
+    inspected = []
+    attempts = 0
+    for item in found.values():
+        if attempts >= MAX_SEARCH_CANDIDATES or len(inspected) >= MAX_EVIDENCE_SOURCES:
+            break
+        if not _topic_match(candidate, item["title"]):
+            continue
+        attempts += 1
+        direct_url, _, resolved = resolver(item["url"])
+        if not resolved and "news.google.com" in item["url"]:
+            continue
+        page = _safe_fetch(direct_url if resolved else item["url"])
+        if not page or not _topic_match(candidate, page["title"] + " " + page["text"][:1200]):
+            continue
+        if page["domain"] in existing_domains:
+            continue
+        if page["domain"] in {source["domain"] for source in inspected}:
+            continue
+        inspected.append({
+            **page,
+            "publisher": item["publisher"],
+            "primary_source": _primary_source(page["domain"]),
+        })
+
+    if not inspected:
+        return {
+            "status": "insufficient_evidence",
+            "sources_inspected": 0,
+            "distinct_publishers": 0,
+            "primary_sources": [],
+            "sources": [],
+            "claim_results": [],
+            "original_event_date": None,
+            "event_date_quote": "",
+            "event_date_source_url": "",
+            "event_date_status": "not_established",
+            "note": "No independent publisher article text could be inspected.",
+        }
+
+    try:
+        completion = groq_client.chat.completions.create(
+            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+            messages=[
+                {"role": "system", "content": "You are a cautious source-grounded fact checker. Return JSON only."},
+                {"role": "user", "content": _build_prompt(candidate, inspected)},
+            ],
+            temperature=0.1,
+            max_tokens=1800,
+            response_format={"type": "json_object"},
+        )
+        report = json.loads(completion.choices[0].message.content or "{}")
+    except Exception as error:
+        return {
+            "status": "verification_unavailable",
+            "sources_inspected": len(inspected),
+            "distinct_publishers": len({s["domain"] for s in inspected}),
+            "primary_sources": [s["domain"] for s in inspected if s["primary_source"]],
+            "sources": [{k: s[k] for k in ("title", "url", "domain", "primary_source")} for s in inspected],
+            "claim_results": [],
+            "original_event_date": None,
+            "event_date_quote": "",
+            "event_date_source_url": "",
+            "event_date_status": "not_established",
+            "note": f"Article text was inspected, but claim analysis failed ({type(error).__name__}).",
+        }
+
+    allowed_urls = {source["url"] for source in inspected}
+    primary_domains = {source["domain"] for source in inspected if source["primary_source"]}
+    verified_claims = []
+    for result in report.get("claim_results", []):
+        urls = [url for url in result.get("supporting_urls", []) if url in allowed_urls]
+        domains = {_domain(url) for url in urls}
+        classification = str(result.get("classification", "UNVERIFIED")).upper()
+        if classification == "CORROBORATED" and not (len(domains) >= 2 and domains.intersection(primary_domains)):
+            classification = "REPORTED" if domains else "UNVERIFIED"
+        if classification == "REPORTED" and not domains:
+            classification = "UNVERIFIED"
+        if classification not in {"CORROBORATED", "REPORTED", "UNVERIFIED"}:
+            classification = "UNVERIFIED"
+        verified_claims.append({
+            "claim": _clean(result.get("claim")),
+            "classification": classification,
+            "supporting_urls": urls,
+            "explanation": _clean(result.get("explanation")),
+        })
+
+    event_date = report.get("original_event_date")
+    quote = _clean(report.get("event_date_quote"))
+    date_url = report.get("event_date_source_url")
+    valid_date = False
+    if isinstance(event_date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", event_date) and date_url in allowed_urls and quote:
+        source = next((s for s in inspected if s["url"] == date_url), None)
+        if source and quote in source["text"] and event_date in quote:
+            try:
+                datetime.strptime(event_date, "%Y-%m-%d")
+                valid_date = True
+            except ValueError:
+                pass
+    if not valid_date:
+        event_date = None
+
+    classifications = [item["classification"] for item in verified_claims]
+    status = (
+        "corroborated" if classifications and all(x == "CORROBORATED" for x in classifications)
+        else "reported" if any(x in {"CORROBORATED", "REPORTED"} for x in classifications)
+        else "insufficient_evidence"
+    )
+    return {
+        "status": status,
+        "sources_inspected": len(inspected),
+        "distinct_publishers": len({s["domain"] for s in inspected}),
+        "primary_sources": sorted(primary_domains),
+        "sources": [{k: s[k] for k in ("title", "url", "domain", "primary_source")} for s in inspected],
+        "claim_results": verified_claims,
+        "original_event_date": event_date,
+        "event_date_quote": quote if valid_date else "",
+        "event_date_source_url": date_url if valid_date else "",
+        "event_date_status": "explicitly_supported" if valid_date else "not_established",
+        "note": _clean(report.get("overall_notes")),
+    }

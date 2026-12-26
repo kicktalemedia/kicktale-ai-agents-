@@ -18,10 +18,12 @@ from groq import Groq, RateLimitError
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from agents.story_verification import verify_story_candidate
+
 load_dotenv()
 router = APIRouter()
 
-APP_VERSION = "10.1.0"
+APP_VERSION = "10.2.0"
 BRAND = "KICKTALE"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
@@ -812,6 +814,15 @@ def _relevance_tokens(text):
     }
 
 
+YOUTUBE_GENERIC_TOPIC_TOKENS = {
+    "jail", "prison", "haunted", "ghost", "history", "historical",
+    "tour", "tours", "investigation", "investigator", "hunters",
+    "discovery", "found", "new", "story", "mystery", "mysterious",
+    "animal", "animals", "wildlife", "species", "scientist", "scientists",
+    "research", "study", "planet", "space", "ancient", "roman", "egyptian"
+}
+
+
 def youtube_video_relevance(candidate, video_title):
     """Return a 0-100 title relevance score, or 0 for unrelated search noise."""
     candidate_text = " ".join([
@@ -829,13 +840,14 @@ def youtube_video_relevance(candidate, video_title):
 
     shared = candidate_tokens.intersection(video_tokens)
     overlap = len(shared) / max(1, min(len(candidate_tokens), len(video_tokens)))
-    if len(shared) < 2 or overlap < 0.25:
+    distinctive_shared = shared - YOUTUBE_GENERIC_TOPIC_TOKENS
+    if len(shared) < 2 or overlap < 0.25 or not distinctive_shared:
         return 0
 
-    # Gaming/cartoon results frequently reuse animal or mystery keywords
-    # without covering the real-world event being researched.
+    # Require at least one story-specific term as well as generic category
+    # overlap. This rejects, for example, Alcatraz videos for an Ebensburg jail.
     noise = YOUTUBE_NOISE_TERMS.intersection(video_tokens)
-    if noise and len(shared) < 3:
+    if noise:
         return 0
     return round(min(100, overlap * 100), 1)
 
@@ -956,6 +968,54 @@ def resolve_candidate_sources(candidates):
                 article["url_resolution_status"] = "already_direct"
             if resolved and domain != "unknown":
                 article["source_domain"] = domain
+
+
+def verify_candidate_sources(candidates, groq_client):
+    """Inspect independent publisher pages for the strongest candidates."""
+    selected = sorted(
+        candidates,
+        key=lambda item: float(item.get("editorial_potential_score", 0) or 0),
+        reverse=True
+    )[:YOUTUBE_RESEARCH_MAX_CANDIDATES]
+    selected_ids = {id(item) for item in selected}
+    for candidate in candidates:
+        if id(candidate) not in selected_ids:
+            candidate["independent_verification"] = {
+                "status": "not_attempted_quota_limit",
+                "sources_inspected": 0,
+                "distinct_publishers": 0,
+                "primary_sources": [],
+                "sources": [],
+                "claim_results": [],
+                "original_event_date": None,
+                "event_date_status": "not_established",
+                "note": "Candidate was outside the six-story verification sample."
+            }
+            continue
+        try:
+            result = verify_story_candidate(candidate, groq_client, resolve_article_url)
+            candidate["independent_verification"] = result
+            verified_date = result.get("original_event_date")
+            if verified_date:
+                candidate["original_event_date"] = verified_date
+                candidate["event_date_basis"] = "independently_inspected_article_quote"
+                candidate["event_date_evidence"] = {
+                    "quote": result.get("event_date_quote"),
+                    "source_url": result.get("event_date_source_url")
+                }
+        except Exception as error:
+            print(f"Independent verification failed for {candidate.get('topic', '')[:80]}: {type(error).__name__}")
+            candidate["independent_verification"] = {
+                "status": "verification_unavailable",
+                "sources_inspected": 0,
+                "distinct_publishers": 0,
+                "primary_sources": [],
+                "sources": [],
+                "claim_results": [],
+                "original_event_date": None,
+                "event_date_status": "not_established",
+                "note": "Independent verification could not be completed."
+            }
 
 
 def _youtube_api_get(endpoint, params, api_key):
@@ -1250,6 +1310,14 @@ def calculate_candidate_metrics(candidate, youtube_data):
         "editorial_potential_score": round(editorial_score, 2),
         "youtube_demand": youtube or {"available": False, "status": "No YouTube sample for this candidate"},
         "youtube_demand_score": round(youtube_score, 2) if youtube_score is not None else None,
+        "audience_demand_score": round(youtube_score, 2) if youtube_score is not None else None,
+        "story_potential_score": round(editorial_score, 2),
+        "evidence_confidence_score": (
+            100.0 if candidate.get("independent_verification", {}).get("status") == "corroborated"
+            else 55.0 if candidate.get("independent_verification", {}).get("status") == "reported"
+            else 0.0
+        ),
+        "independent_verification_status": candidate.get("independent_verification", {}).get("status", "not_attempted"),
         "scoring_method": scoring_method,
         "research_opportunity_score": round(max(0, min(100, score)), 2)
     }
@@ -1318,7 +1386,12 @@ def assess_winner(winner, candidate_count):
             "Fewer than two relevant YouTube videos matched this story; demand evidence is insufficient."
         )
     if winner.get("publisher_link_quality") != "all_direct_publisher_links":
-        reasons.append("One or more publisher links remain unresolved; source inspection is incomplete.")
+        reasons.append("One or more original publisher links remain unresolved.")
+    verification = winner.get("independent_verification", {})
+    if verification.get("status") != "corroborated":
+        reasons.append("Independent claim verification did not reach corroborated status.")
+    if verification.get("event_date_status") != "explicitly_supported":
+        reasons.append("The original event date was not established from an exact source quote.")
 
     sufficient = len(reasons) == 0
     confidence = "Low" if not sufficient else (
@@ -1376,6 +1449,7 @@ def research_trends(request: ResearchRequest):
             }
 
         resolve_candidate_sources(candidates)
+        verify_candidate_sources(candidates, client)
         youtube_data = get_youtube_demand_data(candidates)
         ranked_candidates = rank_candidates(candidates, youtube_data)
         winner = ranked_candidates[0]
@@ -1411,10 +1485,11 @@ def research_trends(request: ResearchRequest):
             "ai_analysis_strategy": (
                 "YouTube-first demand research using recent public video performance, title-level video relevance "
                 "filtering, median demand scoring with a two-video minimum, six-topic API quota cap, "
-                "strictly labelled lifetime daily-average proxies, category false-positive filters, "
-                "candidate-to-source event matching, cross-category duplicate clustering, sequential "
-                "AI analysis, rate-limit backoff, publisher-link quality checks, exact-date validation, "
-                "separate publication and original-event freshness, and strict quality gates."
+                "strictly labelled lifetime daily-average proxies, entity-specific video matching, "
+                "category false-positive filters, candidate-to-source event matching, cross-category "
+                "duplicate clustering, source-page inspection, independent publisher corroboration, "
+                "quote-validated event dates, separate demand/story/evidence scores, sequential AI "
+                "analysis, rate-limit backoff, and strict quality gates."
             ),
             "story_candidates_found": len(ranked_candidates),
             "minimum_candidates_required": MIN_STORY_CANDIDATES,
@@ -1431,12 +1506,12 @@ def research_trends(request: ResearchRequest):
             "selected_story": selected_story,
             "research_quality_assessment": assessment,
             "selection_explanation": (
-                "Candidates are compared using only title-relevant recent YouTube video performance "
-                "when at least two relevant videos are found, then news coverage, publisher diversity, "
-                "article publication freshness and editorial potential. "
-                "Original-event freshness is reported separately and is never inferred from "
-                "the article publication date. Independent fact verification is not performed "
-                "by this agent."
+                "Candidates receive separate story-potential, audience-demand and evidence-confidence "
+                "scores. Independent verification searches additional coverage, inspects accessible "
+                "publisher article text, and only accepts corroboration when at least two distinct "
+                "publisher domains include a primary/institutional source. Event dates are accepted "
+                "only when an exact date and supporting quote are found in inspected article text. "
+                "A corroborated result still requires human approval."
             ),
             "ranked_candidates": ranked_candidates,
             "human_approval_required": True,
