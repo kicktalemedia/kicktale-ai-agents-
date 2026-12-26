@@ -56,7 +56,7 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 - Build: `pip install -r requirements.txt`
 - Start: `uvicorn main:app --host 0.0.0.0 --port $PORT`
-- Configure `GROQ_API_KEY` and `YOUTUBE_API_KEY` in Render Environment.
+- Configure `GROQ_API_KEY`, `YOUTUBE_API_KEY`, and `ELEVENLABS_API_KEY` in Render Environment.
 - Health: `/health`
 - API docs: `/docs`
 
@@ -70,7 +70,8 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 - `POST /find-stock-assets` — search general-purpose Pixabay images and video; no football-only filtering.
 - `POST /prepare-voiceover` — prepare narration segments, delivery directions, and pronunciation review notes.
 - `GET /elevenlabs/voices` — list voices available to the configured ElevenLabs account.
-- `POST /generate-voiceover` — synthesize supplied narration through ElevenLabs and return a downloadable audio stream (MP3 by default). Requires an account voice ID and API credits.
+- `POST /generate-voiceover` — synthesize one narration through ElevenLabs and return a downloadable audio stream.
+- `POST /generate-approved-voiceovers` — after explicit human approval, generate both Shorts and long-form MP3s and return them with a JSON manifest in one ZIP download. Defaults to the KICKTALE provisional George voice. This is a two-call synthesis workflow, not persistent cloud storage.
 - `POST /plan-video-production` — create a timeline/editing manifest from scripts, visual plans, and asset candidates. It does not render a video.
 - `POST /quality-check` — run deterministic checks, with optional Groq editorial review. Publishing is never authorized by this endpoint.
 
@@ -78,26 +79,34 @@ uvicorn main:app --host 0.0.0.0 --port 8000
 
 1. Obtain a selected story and its evidence warnings from research.
 2. Generate Shorts and long-form scripts with `/write-script`.
-3. Send the relevant scenes to `/plan-visuals`.
-4. Search stock options with `/find-stock-assets`.
-5. Prepare narration with `/prepare-voiceover`.
-6. Choose an account voice using `/elevenlabs/voices`, then generate audio with `/generate-voiceover`.
-7. Build the edit timeline with `/plan-video-production`.
-8. Run `/quality-check` with the script, visual plan, and production plan.
-9. Review sources, licences, audio, and final export manually. Human approval is mandatory.
+3. Human reviews and approves both scripts.
+4. Submit the complete `scripts` object from the scriptwriter response to `/generate-approved-voiceovers`, set `human_approved` to `true`, and choose the approved ElevenLabs voice. The response ZIP contains `shorts.mp3`, `long_form.mp3`, and `manifest.json`.
+5. Plan visuals and search stock options with `/plan-visuals` and `/find-stock-assets`.
+6. Build the edit timeline with `/plan-video-production` and run `/quality-check`.
+7. Review sources, licences, audio, and final export manually. Human approval remains mandatory.
+
+Example voiceover workflow request (replace the scripts object with the actual output from `/write-script`):
+
+```json
+{
+  "scripts": {
+    "shorts": {"full_narration": "Approved Shorts narration goes here."},
+    "long_form": {"full_narration": "Approved long-form narration goes here."}
+  },
+  "human_approved": true,
+  "voice_id": "JBFqnCBsd6RMkjVDRZzb",
+  "model_id": "eleven_multilingual_v2",
+  "output_format": "mp3_44100_128",
+  "stability": 0.45,
+  "similarity_boost": 0.75,
+  "style": 0.35,
+  "use_speaker_boost": true
+}
+```
 
 ### Media agent boundaries
 
-The voiceover preparation endpoint creates a recording/TTS brief. The separate ElevenLabs generation endpoint creates audio and streams it back to the caller; this initial integration does not persist audio files to durable cloud storage. The video production endpoint creates an editing manifest but does not render or export a video. Actual audio synthesis and video rendering require separate media providers or editing software. Stock search results are not licence clearance; always review the original source terms.
-
-Research request:
-
-```json
-{"limit": 6, "days_back": 7}
-```
-
-Omit `category` to research all seven categories. Human approval remains required.
-
+The voiceover preparation endpoint creates a recording/TTS brief. The ElevenLabs endpoints create audio and stream it back to the caller; generated audio is not retained in durable cloud storage. The paired workflow requires explicit human approval and currently limits each narration to 10,000 characters per ElevenLabs request. The video production endpoint creates an editing manifest but does not render or export a video. Stock search results are not licence clearance; always review the original source terms.
 
 ## Groq rate-limit reliability (v10.7.0)
 
@@ -108,7 +117,6 @@ Omit `category` to research all seven categories. Human approval remains require
 - Log available request/token quota telemetry from successful raw API responses, without logging API keys or prompt contents.
 - Preserve the existing three-retry ceiling and exponential fallback when provider timing headers are unavailable.
 - This improves backoff and diagnostics; it cannot increase the Groq account's actual quota or guarantee that a run completes under a restrictive plan.
-
 
 ## Universal scriptwriting
 
