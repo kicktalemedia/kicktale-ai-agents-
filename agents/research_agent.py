@@ -169,7 +169,6 @@ class ResearchRequest(BaseModel):
     niche: str | None = None
     limit: int = Field(default=6, ge=3, le=12)
     days_back: int = Field(default=7, ge=1, le=30)
-    trend_geo: str = Field(default="", max_length=2)
 
 
 def clean_text(value):
@@ -965,8 +964,8 @@ def get_youtube_demand_data(candidates):
         except Exception as error:
             diagnostics["failed_topics"] += 1
             if len(diagnostics["errors"]) < 3:
-                diagnostics["errors"].append(str(error)[:180])
-            print(f"YouTube research failed for {keyword}: {error}")
+                diagnostics["errors"].append("YouTube API request failed; check API key, quota and API enablement.")
+            print(f"YouTube research failed for {keyword}: {type(error).__name__}")
 
     if diagnostics["successful_topics"]:
         status = "available" if not diagnostics["failed_topics"] else "partial_data"
@@ -1046,7 +1045,6 @@ def calculate_candidate_metrics(candidate, youtube_data):
             original_event_date = None
 
     editorial_score = float(candidate.get("editorial_potential_score", 50))
-    trend_key = candidate["category"] + ":" + candidate["topic"]
     youtube_key = candidate["category"] + ":" + candidate["topic"]
     youtube = youtube_data.get("results", {}).get(youtube_key)
     if youtube and youtube.get("available") and youtube.get("sampled_video_count", 0) > 0:
