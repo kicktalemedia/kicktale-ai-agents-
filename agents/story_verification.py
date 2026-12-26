@@ -357,14 +357,22 @@ def verify_story_candidate(candidate, groq_client, resolver, ai_requester=None, 
     source_attempts = []
     search_diagnostics = []
     rejection_counts = {}
-    tavily_queries, gemini_query_diagnostics = _gemini_research_queries(candidate)
     tavily_results = {}
-    if os.getenv("TAVILY_API_KEY", "").strip():
+    tavily_is_configured = bool(os.getenv("TAVILY_API_KEY", "").strip())
+    if tavily_is_configured:
+        tavily_queries, gemini_query_diagnostics = _gemini_research_queries(candidate)
         for search_query in tavily_queries[:2]:
             results, search_report = _search_tavily(search_query, max_results=8)
             search_diagnostics.append({"provider": "Tavily", "query": search_query, "lookback_days": None, **search_report})
             for result in results:
                 tavily_results.setdefault(result["url"], result)
+    else:
+        tavily_queries = []
+        gemini_query_diagnostics = {
+            "provider": "Gemini query planner",
+            "status": "skipped",
+            "detail": "Tavily is not configured; KICKTALE will use the existing Google News RSS fallback.",
+        }
 
     def record(status, url="", publisher="", title="", domain="", stage="candidate_source", detail="", source_origin="research_feed", content_origin="publisher_fetch"):
         if status not in {"inspected", "inspected_tavily_content"}:
