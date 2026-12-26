@@ -57,7 +57,8 @@ PROMOTION_TERMS = [
     "zombie survival guide", "ghost hunting hotline", "ghost-hunting hotline",
     "film hotline", "movie hotline", "horror comedy", "official teaser",
     "teaser trailer", "first look", "film launch", "movie launch",
-    "five years of discoveries", "5 years of discoveries", "anniversary retrospective",
+    "five years of discoveries", "5 years of discoveries", "five years of", "5 years of",
+    "anniversary retrospective",
     "2026 in review", "retrospective"
 ]
 
