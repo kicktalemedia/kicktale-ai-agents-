@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from agents.story_verification import _is_public_host, verify_story_candidate
+from agents.story_verification import _is_public_host, _topic_match, verify_story_candidate
 from agents.research_agent import youtube_video_relevance, assess_winner
 
 
@@ -62,6 +62,18 @@ class StoryVerificationV102Tests(unittest.TestCase):
         self.assertEqual(result["evidence_facts_count"], 3)
         self.assertTrue(result["script_ready"])
         self.assertEqual(result["sources_inspected"], 1)
+
+    def test_evidence_topic_match_uses_candidate_headline_and_claims(self):
+        candidate = {
+            "topic": "A rare ancient artifact",
+            "suggested_title": "Mesopotamian moon god stele discovered in burial",
+            "supported_claims": ["A votive stele dedicated to the moon god was found"],
+        }
+        article = (
+            "Rare stele dedicated to moon god found in grave in Turkey. "
+            "Archaeologists describe the Mesopotamian artifact and its burial context."
+        )
+        self.assertTrue(_topic_match(candidate, article))
 
     def test_generic_alcatraz_prison_video_does_not_match_ebensburg_jail(self):
         candidate = {
