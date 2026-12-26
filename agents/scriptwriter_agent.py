@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 load_dotenv()
 
 router = APIRouter()
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
 
@@ -274,6 +274,15 @@ def validate_output(data, request):
         data["shorts"]["editorial_warnings"].append(
             "No quote-validated evidence facts reached the Scriptwriter. Strengthen research verification before production."
         )
+    internal_phrases = (
+        "evidence package", "verification report", "source material",
+        "independent verification details", "research package"
+    )
+    narration_lower = data["shorts"]["full_narration"].casefold()
+    if any(phrase in narration_lower for phrase in internal_phrases):
+        data["shorts"]["editorial_warnings"].append(
+            "Narration contains internal research/workflow language; rewrite before production."
+        )
     # KICKTALE currently produces Shorts only. Discard any legacy long-form field.
     data.pop("long_form", None)
     for field in ("claims_requiring_human_review", "unsupported_or_uncertain_details", "production_notes"):
@@ -317,6 +326,21 @@ def create_script_completion(client, messages):
 
 @router.post("/write-script")
 def write_script(request: ScriptwriterRequest):
+    verified_facts = extract_verified_evidence(request.verification_report)
+    if len(verified_facts) < 3:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "INSUFFICIENT_VERIFIED_EVIDENCE",
+                "message": (
+                    "This story is not ready for scriptwriting. KICKTALE needs at least "
+                    "3 quote-validated evidence facts. Run or strengthen story research first."
+                ),
+                "evidence_facts_available": len(verified_facts),
+                "minimum_required": 3,
+                "next_step": "Return to Research and improve the source evidence before generating a script."
+            },
+        )
     client = get_gemini_only_client()
     try:
         messages = [
@@ -340,7 +364,8 @@ def write_script(request: ScriptwriterRequest):
             "version": APP_VERSION,
             "status": "completed",
             "scripts": result,
-            "evidence_facts_available": len(extract_verified_evidence(request.verification_report)),
+            "evidence_facts_available": len(verified_facts),
+            "evidence_quality_gate": "passed",
             "human_approval_required": True
         }
     except RateLimitError:
