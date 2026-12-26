@@ -24,21 +24,6 @@ app = FastAPI(
     version=APP_VERSION,
 )
 
-# Render Static Site origins are configured in DASHBOARD_ORIGINS (comma-separated).
-# Wildcard is retained for backwards-compatible API deployments when unset.
-allowed_origins = [
-    origin.strip().rstrip("/")
-    for origin in os.getenv("DASHBOARD_ORIGINS", "*").split(",")
-    if origin.strip()
-]
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=allowed_origins,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "X-KICKTALE-DASHBOARD-KEY"],
-)
-
 app.include_router(research_router)
 app.include_router(verification_router)
 app.include_router(story_selector_router)
@@ -68,6 +53,26 @@ async def protect_dashboard_api(request: Request, call_next):
                     content={"detail": "Dashboard access key is missing or invalid."},
                 )
     return await call_next(request)
+
+
+    return await call_next(request)
+
+
+# Keep CORS outermost so browser clients also receive CORS headers on auth errors.
+# Render Static Site origins are configured in DASHBOARD_ORIGINS (comma-separated).
+# Wildcard is retained for backwards-compatible API deployments when unset.
+allowed_origins = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("DASHBOARD_ORIGINS", "*").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-KICKTALE-DASHBOARD-KEY"],
+)
 
 
 @app.get("/")
