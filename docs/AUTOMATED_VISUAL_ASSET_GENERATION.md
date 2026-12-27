@@ -1,0 +1,49 @@
+# Automated Visual Asset Generation
+
+KICKTALE can generate storyboard assets marked `ai_generated` using Gemini image generation. The generation step creates local image files and a manifest; it does **not** approve assets, establish legal rights, or publish media.
+
+## Configuration
+
+The image adapter reuses the existing `GEMINI_API_KEY` secret and defaults to model `gemini-3.1-flash-image`.
+
+Optional environment variables:
+
+- `GEMINI_IMAGE_MODEL` (default `gemini-3.1-flash-image`)
+- `GEMINI_IMAGE_SIZE` (default `1K`; allowed `1K`, `2K`, `4K`)
+- `GEMINI_IMAGE_TIMEOUT_SECONDS` (default `180`)
+
+No API request occurs when the provider or generator is constructed. Each missing AI asset causes one image-generation request when `generate_visual_assets` is explicitly called. Image generation may incur charges or use limited quota; check current Google AI Studio pricing and rate limits before enabling it. Tests mock all requests and use no credits.
+
+## Pipeline use
+
+After the approved script has passed Visual Planning and the job reaches `VIDEO_EDIT` (voiceover is complete), call:
+
+```python
+from production_orchestrator.providers.gemini_image import GeminiImageProvider
+from production_orchestrator.pipeline import EarlyPipelineRunner
+
+runner = EarlyPipelineRunner(
+    orchestrator,
+    runtime,
+    visual_asset_provider=GeminiImageProvider.from_env(),
+)
+result = runner.generate_visual_assets(
+    job_id,
+    output_dir="artifacts/generated_assets",
+    supplied_asset_paths={
+        # Required only for planned non-AI assets:
+        # "archive-asset-01": "assets/archive-asset-01.jpg",
+    },
+)
+```
+
+The result contains `asset_paths` keyed by the visual-plan asset IDs. Pass those paths to `runner.inspect_visual_assets(job_id, asset_paths=result["asset_paths"])`. Then review provenance and rights, and approve each exact file hash using the existing asset-intake process. Only after that should the video renderer run.
+
+## Guardrails and current limitations
+
+- Only assets explicitly marked `ai_generated` are generated. Archival, licensed-stock, user-supplied, maps, charts and original graphics must be supplied separately.
+- Every scene must currently reference exactly one asset because that is the supported renderer contract.
+- The generator uses each asset's own visual prompt and the plan's global style/aspect ratio. It does not guarantee perfect character identity or continuity across independently generated images; this needs a later reference-image/character-consistency improvement.
+- AI assets keep their rights status unverified and require human rights review. The generated image must not be represented as authentic archival footage.
+- A generation manifest records the model, file hash, prompt hash, scenes and review requirement. A retry reuses a file only when both its prompt hash and content hash still match, avoiding duplicate requests.
+- This is image generation, not stock-footage search or animated video generation.

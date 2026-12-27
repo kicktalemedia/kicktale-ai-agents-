@@ -22,6 +22,7 @@ from production_orchestrator.packaging import PackagingAgent
 from production_orchestrator.thumbnail import FFmpegThumbnailGenerator
 from production_orchestrator.performance_learning import PerformanceLearningAgent
 from production_orchestrator.asset_intake import AssetIntakeManager, AssetIntakeError
+from production_orchestrator.visual_asset_generation import VisualAssetGenerator, VisualAssetGenerationError
 
 
 class EarlyPipelineRunner:
@@ -29,7 +30,7 @@ class EarlyPipelineRunner:
 
     def __init__(self, orchestrator: Orchestrator, runtime: AgentRuntime, *,
                  topic_agent=None, trend_agent=None, research_agent=None,
-                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None, voiceover_provider=None, video_editor=None, quality_control=None, packaging_agent=None, thumbnail_generator=None):
+                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None, voiceover_provider=None, video_editor=None, quality_control=None, packaging_agent=None, thumbnail_generator=None, visual_asset_provider=None):
         self.orchestrator = orchestrator
         self.topic = topic_agent or TopicDiscoveryAgent(runtime)
         self.trend = trend_agent or TrendOpportunityAgent(runtime)
@@ -46,6 +47,7 @@ class EarlyPipelineRunner:
         self.thumbnail_generator = thumbnail_generator or FFmpegThumbnailGenerator()
         self.performance_learning = PerformanceLearningAgent(runtime)
         self.asset_intake = AssetIntakeManager()
+        self.visual_asset_generator = VisualAssetGenerator(visual_asset_provider) if visual_asset_provider is not None else None
 
     def run(self, job_id: str, *, trend_evidence=None, competitor_evidence=None,
             audience_feedback=None, source_provider=None,
@@ -306,6 +308,30 @@ class EarlyPipelineRunner:
             return {"job_id": job_id, "status": "failed", "stopped_at": current,
                 "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
 
+
+    def generate_visual_assets(self, job_id: str, *, output_dir="artifacts/generated_assets", supplied_asset_paths=None):
+        """Generate planned AI visuals after voiceover; human asset approval remains mandatory."""
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] != "VIDEO_EDIT":
+            raise WorkflowError(f"Visual asset generation requires VIDEO_EDIT after voiceover; current stage is {job['current_stage']}.")
+        if self.visual_asset_generator is None:
+            raise WorkflowError("No image-generation provider is configured. Inject GeminiImageProvider explicitly.")
+        outputs = job.get("pipeline_outputs", {})
+        visual_result = outputs.get("VISUAL_PLAN", {})
+        visual_plan = visual_result.get("structured_output") if isinstance(visual_result, dict) else None
+        if not isinstance(visual_plan, dict):
+            raise WorkflowError("A completed visual plan is required before image generation.")
+        try:
+            result = self.visual_asset_generator.generate(
+                visual_plan=visual_plan, output_dir=output_dir,
+                supplied_asset_paths=supplied_asset_paths or {})
+            outputs["VISUAL_ASSET_GENERATION"] = result
+            job["pipeline_outputs"] = outputs
+            self.orchestrator.store.save(job)
+            return {"job_id": job_id, **result,
+                    "next_step": "Inspect assets and obtain exact-hash human approval before video rendering."}
+        except VisualAssetGenerationError as exc:
+            return {"job_id": job_id, "status": "needs_input", "error": str(exc)}
 
     def inspect_visual_assets(self, job_id: str, *, asset_paths, output_dir="artifacts/assets"):
         """Inspect local scene assets and produce exact hashes for human approval."""

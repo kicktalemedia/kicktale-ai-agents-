@@ -93,3 +93,7 @@ After QC, the packaging agent creates title options, platform-specific metadata,
 
 ## Exact Release Approval
 The final release candidate hashes the rendered video, captions, thumbnail, and publishing package. The fingerprint is then reviewed and approved by a human before publishing. See [Exact Release Candidate Preparation](docs/EXACT_RELEASE_CANDIDATE.md).
+
+
+## Automated Visual Asset Generation
+The pipeline can generate assets marked `ai_generated` using Gemini image generation. Non-AI assets remain operator-supplied; every generated or supplied asset still passes the exact-hash human approval and rights-review gate. See [Automated Visual Asset Generation](docs/AUTOMATED_VISUAL_ASSET_GENERATION.md).
