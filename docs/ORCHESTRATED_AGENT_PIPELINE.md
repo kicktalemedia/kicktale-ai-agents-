@@ -1,6 +1,6 @@
 # Orchestrated Agent Pipeline
 
-The `EarlyPipelineRunner` connects five executable agents in order: Topic Discovery, Trend & Opportunity, Research, Fact Checking and Story Selection. It stops at Story Editing; it does not create scripts, media, approve releases or publish.
+The `EarlyPipelineRunner` connects the research-first stages through Scriptwriting, then pauses for exact-version human script review. After approval, separate methods run Visual Planning, Voiceover, Video Editing, QC, Packaging and release-candidate preparation. Publishing and performance learning remain separate integrations.
 
 ## Required inputs
 - Job created in the Orchestrator at `DISCOVERY`.
@@ -38,4 +38,4 @@ The final call can incur Anthropic and Tavily API charges. No network request oc
 - Exceptions fail the current stage and preserve the error summary for diagnosis.
 
 ## Boundaries
-This is a serial development runner using the single-process JSON store, not a production queue. Do not run concurrent jobs against the JSON store. Trend data must be supplied; platform trend collection is not connected. Search results are leads and not verification. Final release approval and publishing remain separate and require exact-version human approval.
+This is a serial development runner using the single-process JSON store, not a production queue. Do not run concurrent jobs against the JSON store. Trend data must be supplied; platform trend collection is not connected. Search results are leads and not verification. Script review is mandatory and is recorded against the exact script fingerprint. Final release approval and publishing remain separate and require exact-version human approval.
