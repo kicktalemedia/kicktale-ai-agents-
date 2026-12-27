@@ -35,21 +35,36 @@ def make_payload():
             for i in range(1, 7)
         ],
         "audio_timeline": [
-            {"scene_number": 1, "speaker_id": "NARRATOR", "text": "उस रात सब कुछ बदल गया।"},
-            {"scene_number": 2, "speaker_id": "CHAR_01", "text": "मीरा, क्या तुमने यह आवाज़ सुनी?"},
-            {"scene_number": 2, "speaker_id": "CHAR_02", "text": "हाँ, हमें यहाँ से निकलना होगा।"},
+            {"scene_number": 1, "speaker_id": "NARRATOR", "text": "That night, everything changed."},
+            {"scene_number": 2, "speaker_id": "CHAR_01", "text": "Meera, did you hear that?"},
+            {"scene_number": 2, "speaker_id": "CHAR_02", "text": "Yes. We need to get out of here."},
         ],
     }
 
 
 class CinematicScreenplayTests(unittest.TestCase):
-    def test_validates_hindi_dialogue_and_speaker_ids(self):
+    def test_validates_english_dialogue_and_speaker_ids(self):
         result = validate_screenplay(make_payload(), make_request())
-        self.assertEqual(result["language"], "Hindi")
+        self.assertEqual(result["language"], "English")
         self.assertTrue(result["human_approval_required"])
         self.assertFalse(result["publishing_authorized"])
         self.assertEqual(result["production_status"], "SCREENPLAY_ONLY")
         self.assertEqual(result["audio_timeline"][1]["speaker_id"], "CHAR_01")
+
+
+    def test_cast_size_is_determined_by_story_not_a_fixed_limit(self):
+        data = make_payload()
+        data["characters"] = [
+            {
+                "character_id": f"CHAR_{i:02d}",
+                "name": f"Character {i}",
+                "speaking": i <= 2,
+            }
+            for i in range(1, 21)
+        ]
+        result = validate_screenplay(data, make_request())
+        self.assertEqual(len(result["characters"]), 20)
+        self.assertFalse(result["characters"][2]["speaking"])
 
     def test_rejects_unknown_speaker(self):
         data = make_payload()
