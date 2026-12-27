@@ -66,6 +66,41 @@ class OrchestratorTests(unittest.TestCase):
         self.assertIsNone(job["approval"])
         self.assertEqual(job["current_stage"], "FINAL_HUMAN_APPROVAL")
 
+
+    def test_approved_release_can_be_published_and_completed(self):
+        complete_to_packaging(self.orchestrator, "job_test_01")
+        artifacts = [
+            {"artifact_id": "video-v1", "artifact_type": "rendered_video", "sha256": "a" * 64},
+            {"artifact_id": "captions-v1", "artifact_type": "captions", "sha256": "b" * 64},
+            {"artifact_id": "thumbnail-v1", "artifact_type": "thumbnail", "sha256": "c" * 64},
+            {"artifact_id": "package-v1", "artifact_type": "publishing_package", "sha256": "d" * 64},
+        ]
+        job = self.orchestrator.set_release_candidate("job_test_01", artifacts)
+        job = self.orchestrator.approve_release(
+            "job_test_01", fingerprint=job["release_fingerprint"], reviewer="owner", approved=True
+        )
+        job = self.orchestrator.complete_stage(
+            "job_test_01", "PUBLISH", "ready",
+            published_record={"platform_url": "https://youtube.com/watch?v=example", "platform_video_id": "example"},
+        )
+        self.assertEqual(job["current_stage"], "PERFORMANCE_REVIEW")
+        self.assertEqual(job["status"], "published")
+        job = self.orchestrator.complete_stage("job_test_01", "PERFORMANCE_REVIEW", "ready")
+        self.assertEqual(job["current_stage"], "COMPLETED")
+        self.assertEqual(job["status"], "completed")
+
+    def test_release_bundle_rejects_duplicate_artifact_types(self):
+        complete_to_packaging(self.orchestrator, "job_test_01")
+        artifacts = [
+            {"artifact_id": "video-v1", "artifact_type": "rendered_video", "sha256": "a" * 64},
+            {"artifact_id": "video-v2", "artifact_type": "rendered_video", "sha256": "e" * 64},
+            {"artifact_id": "captions-v1", "artifact_type": "captions", "sha256": "b" * 64},
+            {"artifact_id": "thumbnail-v1", "artifact_type": "thumbnail", "sha256": "c" * 64},
+            {"artifact_id": "package-v1", "artifact_type": "publishing_package", "sha256": "d" * 64},
+        ]
+        with self.assertRaises(WorkflowError):
+            self.orchestrator.set_release_candidate("job_test_01", artifacts)
+
     def test_script_review_can_be_configured_off(self):
         store = JsonJobStore(self.temp.name)
         orchestrator = Orchestrator(store, require_script_review=False)
