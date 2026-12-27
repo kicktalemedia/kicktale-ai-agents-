@@ -124,4 +124,9 @@ class AgentRuntime:
                 raise AgentRuntimeError(f"{field} must be an array of strings.")
         if not isinstance(result["notes"], str):
             raise AgentRuntimeError("Result notes must be a string.")
-        return {key: result[key] for key in required}
+        validated = {key: result[key] for key in required}
+        if "structured_output" in result:
+            if not isinstance(result["structured_output"], dict):
+                raise AgentRuntimeError("structured_output must be a JSON object.")
+            validated["structured_output"] = result["structured_output"]
+        return validated
