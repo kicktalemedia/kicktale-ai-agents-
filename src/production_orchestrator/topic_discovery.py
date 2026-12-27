@@ -1,7 +1,7 @@
 """Validated Topic Discovery agent built on the shared AgentRuntime."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import datetime, timezone
 from typing import Any
 
 from production_orchestrator.agent_runtime import AgentRuntime, AgentRuntimeError
@@ -43,7 +43,7 @@ class TopicDiscoveryAgent:
             "recent_topics": recent_topics or [],
             "performance_learnings": performance_learnings or {},
             "research_context": research_context or {},
-            "today_utc": date.today().isoformat(),
+            "today_utc": datetime.now(timezone.utc).date().isoformat(),
         }
         result = self.runtime.run("topic-discovery", handoff, context)
         if result["status"] in {"blocked", "needs_input", "failed"}:
