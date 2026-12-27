@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/contracts/schemas/approval.schema.json",
+  "title": "Human Release Approval",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["approval_id", "job_id", "release_fingerprint", "approved", "reviewed_artifact_ids", "reviewed_at", "reviewer"],
+  "properties": {
+    "approval_id": {"type": "string", "minLength": 1},
+    "job_id": {"type": "string", "minLength": 1},
+    "release_fingerprint": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
+    "approved": {"type": "boolean"},
+    "reviewed_artifact_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "reviewed_at": {"type": "string", "format": "date-time"},
+    "reviewer": {"type": "string", "minLength": 1},
+    "comments": {"type": "string"},
+    "supersedes_approval_id": {"type": "string"}
+  }
+}
