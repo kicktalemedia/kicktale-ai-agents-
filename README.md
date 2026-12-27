@@ -10,31 +10,37 @@ The Orchestrator coordinates all stages, tracks versions, enforces quality gates
 
 ## Dedicated agent skills
 
-- `skills/topic-discovery/SKILL.md` — generate distinctive, researchable story candidates.
-- `skills/trend-opportunity/SKILL.md` — evaluate audience demand, freshness, competition, and opportunity evidence.
-- `skills/research/SKILL.md` — collect primary/specialist sources, chronology, and research dossiers.
-- `skills/fact-checking/SKILL.md` — audit atomic claims and preserve source traceability.
-- `skills/story-scriptwriting/SKILL.md` — write evidence-faithful, engaging scripts.
-- `skills/story-editor/SKILL.md` — assess story strength, narrative structure, counterarguments, and editorial risks.
-- `skills/visual-planning/SKILL.md` — plan scenes, visual assets, prompts, footage, and rights.
-- `skills/voiceover/SKILL.md` — generate and quality-check narration independently.
-- `skills/video-production/SKILL.md` — edit, caption, render, and technically verify videos.
-- `skills/quality-control/SKILL.md` — independently review factual, editorial, visual, audio, and technical quality.
-- `skills/packaging/SKILL.md` — create titles, thumbnail briefs, descriptions, and metadata as one coherent package.
-- `skills/publishing/SKILL.md` — publish only after exact-version human approval.
-- `skills/performance-learning/SKILL.md` — analyze real performance and audience feedback; create testable improvements.
-- `skills/orchestrator/SKILL.md` — coordinate agents, handoffs, retries, versions, and approval gates.
+- skills/topic-discovery/SKILL.md — generate distinctive, researchable story candidates.
+- skills/trend-opportunity/SKILL.md — evaluate audience demand, freshness, competition, and opportunity evidence.
+- skills/research/SKILL.md — collect primary/specialist sources, chronology, and research dossiers.
+- skills/fact-checking/SKILL.md — audit atomic claims and preserve source traceability.
+- skills/story-scriptwriting/SKILL.md — write evidence-faithful, engaging scripts.
+- skills/story-editor/SKILL.md — assess story strength, narrative structure, counterarguments, and editorial risks.
+- skills/visual-planning/SKILL.md — plan scenes, visual assets, prompts, footage, and rights.
+- skills/voiceover/SKILL.md — generate and quality-check narration independently.
+- skills/video-production/SKILL.md — edit, caption, render, and technically verify videos.
+- skills/quality-control/SKILL.md — independently review factual, editorial, visual, audio, and technical quality.
+- skills/packaging/SKILL.md — create titles, thumbnail briefs, descriptions, and metadata as one coherent package.
+- skills/publishing/SKILL.md — publish only after exact-version human approval.
+- skills/performance-learning/SKILL.md — analyze real performance and audience feedback; create testable improvements.
+- skills/orchestrator/SKILL.md — coordinate agents, handoffs, retries, versions, and approval gates.
 
-## Core architecture
+## Shared contracts
 
-- Modular agent boundaries and shared artifact/version contracts.
-- Evidence ledger linking script claims to source records.
-- Asset manifest recording provenance, license, and permitted use.
-- Durable job records, event logs, retry policy, and explicit failure states.
-- Independent quality gates and a human approval checkpoint.
-- A performance learning loop that feeds evidence-backed lessons into future topic, story, script, and packaging decisions.
+Machine-readable JSON Schemas are in contracts/schemas/. They define jobs, artifacts, claims, sources, handoffs, and version-specific human approvals. See contracts/README.md and docs/AGENT_CONTRACTS.md.
 
-## Non-negotiable principles
+## Orchestrator MVP
+
+A provider-neutral Python workflow state engine is available in src/production_orchestrator/. It creates and stores local development job records, enforces stage order, computes a release fingerprint, and prevents publishing without exact-version human approval.
+
+Run locally:
+
+    python -m pip install -e .
+    python -m unittest discover -s tests -v
+
+The JSON file store is for single-process development only. It is not a production multi-worker database.
+
+## Core principles
 
 - Never invent facts, quotations, sources, footage provenance, analytics, or research results.
 - Distinguish established facts, disputed claims, interpretation, legend, and fiction.
@@ -50,6 +56,8 @@ The Orchestrator coordinates all stages, tracks versions, enforces quality gates
 
 Support short vertical and longer videos; do not assume Shorts-only. Language, audience, duration, platform, and style are set per channel. Quality is more important than volume; a daily target never justifies lowering standards.
 
-## Status
+## Current implementation status
 
-This repository contains project specifications and agent skills. It does not yet claim a complete runnable backend, connected APIs, working media pipeline, analytics integration, or auto-publishing implementation. Those require separate implementation, credentials, tests, and explicit authorization.
+Implemented: project/agent specifications, shared contract schemas, and a provider-neutral orchestration state engine with unit tests.
+
+Not yet implemented: live LLM agent adapters, research/search integrations, TTS provider integration, media generation/rendering pipeline, analytics ingestion, production database/worker queue, and live publishing. These require separate implementation, credentials, tests, and explicit authorization.
