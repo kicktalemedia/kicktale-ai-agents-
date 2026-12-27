@@ -1,7 +1,7 @@
 """Validated Topic Discovery agent built on the shared AgentRuntime."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from production_orchestrator.agent_runtime import AgentRuntime, AgentRuntimeError
