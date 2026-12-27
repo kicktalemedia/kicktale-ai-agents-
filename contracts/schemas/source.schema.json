@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/contracts/schemas/source.schema.json",
+  "title": "Evidence Source",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["source_id", "title", "source_type", "accessed_at", "independence_group", "limitations"],
+  "properties": {
+    "source_id": {"type": "string", "minLength": 1},
+    "title": {"type": "string", "minLength": 1},
+    "author_or_institution": {"type": "string"},
+    "publisher": {"type": "string"},
+    "url": {"type": "string"},
+    "archive_id": {"type": "string"},
+    "source_type": {"type": "string", "enum": ["primary", "scholarly", "institutional", "specialist_reporting", "general_reporting", "dataset", "interview", "other"]},
+    "published_at": {"type": "string", "format": "date-time"},
+    "accessed_at": {"type": "string", "format": "date-time"},
+    "relevant_location": {"type": "string"},
+    "evidence_notes": {"type": "string"},
+    "supports_claim_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "contradicts_claim_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "independence_group": {"type": "string", "minLength": 1, "description": "Sources derived from the same underlying report or dataset share a group and are not independent corroboration."},
+    "limitations": {"type": "array", "items": {"type": "string"}},
+    "rights_notes": {"type": "string"}
+  }
+}
