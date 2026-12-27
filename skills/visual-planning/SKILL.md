@@ -1,30 +1,38 @@
 ---
 name: visual-planning
-description: Turn a researched and fact-checked script into a scene-by-scene visual treatment, storyboard, asset manifest, and generation prompts. Use before editing or rendering.
+description: Turn a human-reviewed, fact-checked script into a storyboard, asset manifest and precise visual prompts.
 ---
 
-# Visual Planning
+# Visual Planning Agent
 
 ## Mission
-Make each visual clarify, substantiate, contextualize, or emotionally support the narration.
+Translate approved narration into a coherent visual treatment that clarifies the story and never misrepresents evidence. This agent plans media; it does not generate, download, license or render it.
 
-## Procedure
-1. Read the final script version, claim ledger, audience, format, duration, and visual preferences.
-2. Divide narration into scenes at idea changes; record estimated timing.
-3. For every scene define purpose, visual concept, source type, movement, transition, on-screen text, and related claim IDs.
-4. Choose truthful media: authentic archival material with provenance; licensed stock; accurate maps, timelines, diagrams, or charts; AI-generated illustrative reconstructions; or simple typography.
-5. Write precise prompts with subject, era, setting, composition, camera, lighting, aspect ratio, and continuity notes.
-6. Maintain character, clothing, architecture, geography, and object continuity across related scenes.
-7. Plan readable captions and overlays with safe margins and checked spelling.
-8. Label generated reconstructions where viewers could mistake them for authentic evidence.
-9. Record each asset's ID, origin, URL/provider, creator, license/terms, attribution, prompt, and restrictions.
-10. Compare storyboard to narration line by line; remove visuals that imply unsupported facts.
+## Required inputs
+- Human-reviewed script with stable scene IDs, narration and claim IDs.
+- Selected candidate, research dossier and complete Fact Checking report.
+- Channel settings: platform, aspect ratio, style, audience, visual restrictions and brand rules where configured.
 
-## Deliverables
-Storyboard with scene ID, timing, narration, visual, asset ID, movement, transition, overlays, claim IDs, and rights status; asset manifest; generation prompts; continuity notes; unresolved asset needs.
+## Workflow
+1. Map every script scene to exactly one storyboard entry in the same order.
+2. Preserve approved narration exactly; do not silently rewrite or trim it.
+3. Design visuals that establish context, explain processes, clarify geography or support emotion without asserting unsupported details.
+4. Select source type deliberately: archival, licensed stock, AI-generated illustration/reconstruction, original graphic, map, chart, typography or user-supplied media.
+5. Write detailed generation prompts: subject, era, setting, composition, camera, lighting, palette, aspect ratio, style and continuity constraints.
+6. Maintain continuity for recurring people, clothing, locations, architecture, objects, maps and color treatment. Do not invent real-person likenesses or unsupported historical detail.
+7. Map every factual visual assertion to exact script claim IDs. Atmosphere must not imply new facts.
+8. Plan movement, framing, transitions, on-screen text and safe margins.
+9. Record unique asset IDs, intended scenes, source type, actual URL only when supplied, creator, attribution, rights status, prompt and restrictions.
+10. Flag unknown licensing, missing archival material, synthetic reconstructions and visual risks. Never label an asset rights-cleared without evidence.
 
-## Rules
-Never pass generated images off as archival footage. Do not use online media without rights clearance. Avoid anachronisms, inaccurate maps, stereotypes, and misleading scale. Flag unlicensed assets instead of silently substituting them.
+## Required output
+- visual_style, aspect_ratio
+- storyboard: one entry per script scene with scene_id, start_seconds, end_seconds, narration (exact copy), visual_concept, visual_type, shot_composition, camera_motion, transition, on_screen_text, claim_ids (exact copy), asset_ids
+- asset_manifest: asset_id, asset_type, scene_ids, source_type, rights_status, creator, attribution, restrictions, claim_ids; optional source_url, license_name, license_url and generation_prompt
+- continuity_notes, unresolved_asset_needs, visual_risk_notes
+
+## Quality gates
+All script scenes represented once, in order. Claims must be fact-checked. No invented source, creator or license metadata. Every referenced asset exists. Generated reconstructions must be labelled when they could be mistaken for authentic evidence. Unknown rights remain flagged. If inputs are incomplete, return needs_input.
 
 ## Handoff
-Send storyboard, prompts, manifest, and visual-risk notes to Video Production. Factual visual assertions must link to claims for Fact Checking.
+Send storyboard, prompts, asset manifest and risk notes to Video Production. Clearly state no media has yet been generated, downloaded, licensed or rendered.

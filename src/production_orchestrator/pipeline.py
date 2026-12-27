@@ -12,6 +12,7 @@ from production_orchestrator.fact_checking import FactCheckingAgent
 from production_orchestrator.story_selection import StorySelectionAgent
 from production_orchestrator.story_editor import StoryEditorAgent
 from production_orchestrator.scriptwriting import ScriptwritingAgent
+from production_orchestrator.visual_planning import VisualPlanningAgent
 
 
 class EarlyPipelineRunner:
@@ -19,7 +20,7 @@ class EarlyPipelineRunner:
 
     def __init__(self, orchestrator: Orchestrator, runtime: AgentRuntime, *,
                  topic_agent=None, trend_agent=None, research_agent=None,
-                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None):
+                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None):
         self.orchestrator = orchestrator
         self.topic = topic_agent or TopicDiscoveryAgent(runtime)
         self.trend = trend_agent or TrendOpportunityAgent(runtime)
@@ -28,6 +29,7 @@ class EarlyPipelineRunner:
         self.selection = selection_agent or StorySelectionAgent(runtime)
         self.story_editor = story_editor or StoryEditorAgent(runtime)
         self.scriptwriter = scriptwriter or ScriptwritingAgent(runtime)
+        self.visual_planner = visual_planner or VisualPlanningAgent(runtime)
 
     def run(self, job_id: str, *, trend_evidence=None, competitor_evidence=None,
             audience_feedback=None, source_provider=None,
@@ -145,6 +147,7 @@ class EarlyPipelineRunner:
             self._finish(job_id, "STORY_SELECTION", {"status": "ready", "summary": "One evidence-eligible story selected."}, outputs)
 
             selected_candidate = next(x for x in checked if x["candidate_id"] == selected)
+            outputs["SELECTED_CANDIDATE"] = selected_candidate
             editorial = self.story_editor.edit(
                 self._handoff(job, "STORY_EDIT", "Create an evidence-mapped story brief for the selected candidate."),
                 selected_candidate, channel_config=channel)
@@ -181,6 +184,34 @@ class EarlyPipelineRunner:
                 self._finish(job_id, current, {"status": "failed", "summary": f"{type(exc).__name__}: {exc}"}, outputs)
             return {"job_id": job_id, "status": "failed", "stopped_at": current,
                     "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
+
+    def run_visual_planning(self, job_id: str, *, approved_script=None):
+        """Run only after a human has completed SCRIPT_REVIEW."""
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] != "VISUAL_PLAN":
+            raise WorkflowError(f"Visual Planning requires VISUAL_PLAN after human script review; current stage is {job['current_stage']}.")
+        outputs = job.get("pipeline_outputs", {})
+        script = approved_script or outputs.get("SCRIPT", {}).get("structured_output")
+        candidate = outputs.get("SELECTED_CANDIDATE")
+        if not isinstance(script, dict) or not isinstance(candidate, dict):
+            return self._stop(job_id, "VISUAL_PLAN", outputs, "Reviewed script and selected evidence dossier are required.")
+        try:
+            result = self.visual_planner.plan(
+                self._handoff(job, "VISUAL_PLAN", "Create a claim-traceable storyboard and rights-aware asset manifest."),
+                script, candidate, channel_config=job.get("channel_config") or {})
+            if result.get("status") != "ready":
+                outputs["VISUAL_PLAN"] = result
+                self._finish(job_id, "VISUAL_PLAN", result, outputs)
+                return self._report(job_id, "VISUAL_PLAN", result)
+            outputs["APPROVED_SCRIPT"] = script
+            outputs["VISUAL_PLAN"] = result
+            self._finish(job_id, "VISUAL_PLAN", {"status":"ready","summary":"Storyboard and rights-aware asset manifest validated; no media has been generated or downloaded."}, outputs)
+            return {"job_id":job_id,"status":"ready","current_stage":self.orchestrator.get_job(job_id)["current_stage"],"outputs":outputs}
+        except (AgentRuntimeError, WorkflowError) as exc:
+            current = self.orchestrator.get_job(job_id)["current_stage"]
+            if current == "VISUAL_PLAN":
+                self._finish(job_id,current,{"status":"failed","summary":f"{type(exc).__name__}: {exc}"},outputs)
+            return {"job_id":job_id,"status":"failed","stopped_at":current,"error":f"{type(exc).__name__}: {exc}","outputs":outputs}
 
     @staticmethod
     def _handoff(job, stage, instructions):

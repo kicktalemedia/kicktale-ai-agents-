@@ -24,7 +24,7 @@ The Orchestrator coordinates stages, tracks versions, enforces quality gates and
 - Orchestration: `skills/orchestrator/SKILL.md`
 
 ## Executable agents
-Topic Discovery, Trend & Opportunity, Research, Fact Checking, Story Selection, Story Editing and Scriptwriting have Python implementations with structured validation and tests. The serial pipeline now stops at SCRIPT_REVIEW for human review. Research now supports optional Tavily source discovery; the search adapter is inactive unless an API key is configured and the research call is explicitly run. Search results are leads, not independent verification.
+Topic Discovery, Trend & Opportunity, Research, Fact Checking, Story Selection, Story Editing, Scriptwriting and Visual Planning have Python implementations with structured validation and tests. The pipeline stops at SCRIPT_REVIEW for human approval; visual planning runs only after that gate. Research now supports optional Tavily source discovery; the search adapter is inactive unless an API key is configured and the research call is explicitly run. Search results are leads, not independent verification.
 - [Research agent](src/production_orchestrator/research.py)
 - [Live research and model setup](docs/LIVE_RESEARCH_AND_MODEL_RUNTIME.md)
 - [Tavily source discovery adapter](src/production_orchestrator/research_sources/tavily.py)
@@ -35,8 +35,12 @@ Topic Discovery, Trend & Opportunity, Research, Fact Checking, Story Selection, 
 - [Story Selection design](docs/STORY_SELECTION_AGENT.md)
 
 ## Orchestrated execution
-- [Early pipeline runner](src/production_orchestrator/pipeline.py) connects the first five agents with explicit stage gates.
+- [Early pipeline runner](src/production_orchestrator/pipeline.py) connects the first seven agents and exposes a separate post-review Visual Planning step.
 - [Pipeline architecture and setup](docs/ORCHESTRATED_AGENT_PIPELINE.md)
+
+## Visual Planning
+- [Visual Planning agent](src/production_orchestrator/visual_planning.py)
+- [Visual Planning design and reviewed-script gate](docs/VISUAL_PLANNING_AGENT.md)
 
 ## Story Editing and Scriptwriting
 - [Story Editor agent](src/production_orchestrator/story_editor.py)
