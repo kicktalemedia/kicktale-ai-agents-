@@ -106,6 +106,7 @@ def home():
             "approved_voiceover_workflow": "/generate-approved-voiceovers",
             "video_production_planner": "/plan-video-production",
             "shorts_renderer": "/render-approved-short",
+            "cinematic_screenplay": "/write-cinematic-screenplay",
             "quality_control": "/quality-check",
         },
         "human_approval_required": True,
@@ -138,7 +139,7 @@ def health():
         "status": "healthy",
         "brand": "KICKTALE",
         "version": APP_VERSION,
-        "registered_agents": 10,
+        "registered_agents": 11,
         "video_renderer": "FFmpeg",
         "video_format": "YouTube Shorts only (9:16, 1080x1920)",
     }
