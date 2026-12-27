@@ -38,7 +38,7 @@ class AnthropicProviderTests(unittest.TestCase):
         ]})
         with patch("production_orchestrator.providers.anthropic.urlopen", return_value=response) as mocked:
             result = provider.generate(system_prompt="system", user_prompt="user")
-        self.assertEqual(result, '{"status":"ready"}')
+        self.assertEqual(result, json.dumps({"status": "ready"}))
         request = mocked.call_args.args[0]
         self.assertEqual(request.get_header("X-api-key"), "test-key")
         self.assertEqual(json.loads(request.data)["model"], "claude-haiku-5-5")
