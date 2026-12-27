@@ -1,0 +1,62 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from production_orchestrator.video_editing import FFmpegVideoEditor, VideoEditingError
+from production_orchestrator.voiceover import script_fingerprint
+
+
+def fixtures(tmp):
+    root = Path(tmp)
+    image = root / "scene.png"
+    image.write_bytes(b"image")
+    audio = root / "scene.wav"
+    audio.write_bytes(b"audio")
+    script = {"scenes": [{"scene_id": "s1", "narration": "Exact approved words."}]}
+    visual = {
+        "aspect_ratio": "9:16",
+        "storyboard": [{"scene_id": "s1", "narration": "Exact approved words.",
+            "start_seconds": 0, "end_seconds": 3, "asset_ids": ["a1"]}],
+        "asset_manifest": [{"asset_id": "a1", "source_type": "ai_generated",
+            "rights_status": "unknown", "scene_ids": ["s1"]}]
+    }
+    voice = {"script_sha256": script_fingerprint(script), "scene_audio": [
+        {"scene_id": "s1", "audio_path": str(audio), "duration_seconds": 2.5}
+    ]}
+    return script, visual, voice, {"a1": image}
+
+
+class VideoEditingTests(unittest.TestCase):
+    def test_requires_explicit_approval_for_ai_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script, visual, voice, assets = fixtures(tmp)
+            with self.assertRaises(VideoEditingError):
+                FFmpegVideoEditor().render(approved_script=script, visual_plan=visual,
+                    voiceover_manifest=voice, asset_paths=assets, output_dir=tmp)
+
+    def test_rejects_changed_script_fingerprint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script, visual, voice, assets = fixtures(tmp)
+            script["scenes"][0]["narration"] = "Changed words."
+            with self.assertRaises(VideoEditingError):
+                FFmpegVideoEditor().render(approved_script=script, visual_plan=visual,
+                    voiceover_manifest=voice, asset_paths=assets, output_dir=tmp,
+                    approved_asset_ids={"a1"})
+
+    def test_rejects_external_asset_without_verified_rights(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script, visual, voice, assets = fixtures(tmp)
+            visual["asset_manifest"][0].update({"source_type": "licensed_stock", "rights_status": "unknown"})
+            with self.assertRaises(VideoEditingError):
+                FFmpegVideoEditor().render(approved_script=script, visual_plan=visual,
+                    voiceover_manifest=voice, asset_paths=assets, output_dir=tmp,
+                    approved_asset_ids={"a1"})
+
+    def test_builds_scene_level_captions(self):
+        srt = FFmpegVideoEditor._srt([(0, 2.25, "Hello world.")])
+        self.assertIn("00:00:00,000 --> 00:00:02,250", srt)
+        self.assertIn("Hello world.", srt)
+
+
+if __name__ == "__main__":
+    unittest.main()

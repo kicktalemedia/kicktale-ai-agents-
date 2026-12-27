@@ -81,3 +81,8 @@ Implemented: provider-neutral runtime, Gemini/Groq/Anthropic adapters, research 
 ## Local Voiceover Production
 
 The project can generate scene-level narration WAV files through an optional offline Piper installation. See [Local Voiceover Production](docs/LOCAL_VOICEOVER_PRODUCTION.md). No paid speech API is required; voice-model licenses must still be checked for the intended use.
+
+
+## Local FFmpeg Video Editing
+
+The optional local FFmpeg renderer assembles scene visuals and approved narration into an MP4 master. See [Local FFmpeg Video Editing](docs/LOCAL_FFMPEG_VIDEO_EDITING.md). Asset sourcing, rights approval, and human QC remain required.
