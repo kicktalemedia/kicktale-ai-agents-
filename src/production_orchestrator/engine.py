@@ -87,6 +87,8 @@ class Orchestrator:
     ) -> dict[str, Any]:
         if not JOB_ID_PATTERN.fullmatch(job_id):
             raise WorkflowError("Invalid job_id; use 3-80 letters, digits, '_' or '-'.")
+        if not content_id or not content_id.strip():
+            raise WorkflowError("content_id must be a non-empty string.")
         try:
             self.store.load(job_id)
         except WorkflowError:
@@ -143,8 +145,11 @@ class Orchestrator:
             )
         if stage in {"FINAL_HUMAN_APPROVAL", "COMPLETED"}:
             raise WorkflowError(f"{stage} cannot be completed as an ordinary agent stage.")
-        if stage == "PUBLISH" and not self.can_publish(job):
-            raise WorkflowError("Publishing blocked: exact release candidate has no valid human approval.")
+        if stage == "PUBLISH":
+            if not self.can_publish(job):
+                raise WorkflowError("Publishing blocked: exact release candidate has no valid human approval.")
+            if status == "ready" and (not published_record or not published_record.get("platform_url")):
+                raise WorkflowError("A verified platform_url is required to record successful publishing.")
 
         now = utc_now()
         outputs = list(output_artifact_ids or [])
@@ -164,8 +169,6 @@ class Orchestrator:
 
         if status == "ready":
             if stage == "PUBLISH":
-                if not published_record or not published_record.get("platform_url"):
-                    raise WorkflowError("A verified platform_url is required to record successful publishing.")
                 job["published_record"] = published_record
                 job["status"] = "published"
             next_stage = self._next_stage(job)
@@ -202,11 +205,15 @@ class Orchestrator:
         if not artifacts:
             raise WorkflowError("Release candidate cannot be empty.")
 
+        if any(not isinstance(item, dict) or not item.get("artifact_type") for item in artifacts):
+            raise WorkflowError("Each release artifact must include an artifact_type.")
         normalized = sorted(artifacts, key=lambda item: item["artifact_type"])
-        seen_types = {item.get("artifact_type") for item in normalized}
-        missing = RELEASE_REQUIRED_TYPES - seen_types
+        seen_types = [item["artifact_type"] for item in normalized]
+        missing = RELEASE_REQUIRED_TYPES - set(seen_types)
         if missing:
             raise WorkflowError(f"Release candidate missing required artifact types: {sorted(missing)}")
+        if len(seen_types) != len(set(seen_types)):
+            raise WorkflowError("Release candidate must contain exactly one artifact per artifact_type.")
         for item in normalized:
             if not item.get("artifact_id") or not re.fullmatch(r"[a-fA-F0-9]{64}", item.get("sha256", "")):
                 raise WorkflowError("Each release artifact requires artifact_id and a 64-character SHA-256 hash.")
@@ -233,6 +240,8 @@ class Orchestrator:
             raise WorkflowError("Job is not waiting for final human approval.")
         if not job.get("release_fingerprint") or fingerprint != job["release_fingerprint"]:
             raise WorkflowError("Approval fingerprint does not match the current release candidate.")
+        if not reviewer or not reviewer.strip():
+            raise WorkflowError("A reviewer identifier is required.")
 
         approval = {
             "approval_id": f"approval-{job_id}-{len(job['events']) + 1}",
