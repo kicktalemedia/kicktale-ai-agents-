@@ -1,0 +1,28 @@
+channel:
+  name: "Your channel"
+  niche: ["history", "interesting facts", "remarkable stories"]
+  working_language: "English"
+  additional_languages: []
+  audience: "Curious general audience"
+  tone: "clear, engaging documentary"
+  formats: ["short_vertical", "long_form"]
+  platforms: ["YouTube"]
+  publishing_mode: "human_approval_required"
+editorial:
+  quality_over_quantity: true
+  primary_sources_preferred: true
+  corroborate_important_claims: true
+  distinguish_fact_interpretation_legend_fiction: true
+  invented_dialogue_in_nonfiction: false
+  unlabelled_ai_reconstructions: false
+production:
+  default_aspect_ratio: "9:16"
+  frame_rate: 30
+  target_resolution: "1080x1920"
+  captions_required: true
+  asset_rights_check_required: true
+approval:
+  require_script_review: true
+  require_final_video_approval: true
+  approval_is_version_specific: true
+# Never store API keys, tokens, or passwords in this file.
