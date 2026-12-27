@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:kicktale:contracts:topic-discovery:v1",
+  "title": "Topic Discovery Structured Output",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["checked_at", "candidates", "recommended_candidate_id", "trend_validation"],
+  "properties": {
+    "checked_at": {"type": "string", "format": "date"},
+    "candidates": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["candidate_id", "topic", "angle", "audience_promise", "hook_concept", "demand_signals", "evidence_leads", "counterpoints", "visual_opportunities", "format_fit", "risk_notes", "scores"],
+        "properties": {
+          "candidate_id": {"type": "string", "minLength": 1},
+          "topic": {"type": "string", "minLength": 1},
+          "angle": {"type": "string", "minLength": 1},
+          "audience_promise": {"type": "string", "minLength": 1},
+          "hook_concept": {"type": "string", "minLength": 1},
+          "demand_signals": {"type": "array", "items": {"type": "string"}},
+          "evidence_leads": {"type": "array", "items": {"type": "string"}},
+          "counterpoints": {"type": "array", "items": {"type": "string"}},
+          "visual_opportunities": {"type": "array", "items": {"type": "string"}},
+          "format_fit": {"type": "array", "items": {"type": "string"}},
+          "risk_notes": {"type": "array", "items": {"type": "string"}},
+          "scores": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["curiosity", "distinctiveness", "evidence_availability", "narrative_potential", "visual_potential", "audience_fit", "feasibility"],
+            "properties": {
+              "curiosity": {"$ref": "#/$defs/score"},
+              "distinctiveness": {"$ref": "#/$defs/score"},
+              "evidence_availability": {"$ref": "#/$defs/score"},
+              "narrative_potential": {"$ref": "#/$defs/score"},
+              "visual_potential": {"$ref": "#/$defs/score"},
+              "audience_fit": {"$ref": "#/$defs/score"},
+              "feasibility": {"$ref": "#/$defs/score"}
+            }
+          }
+        }
+      }
+    },
+    "recommended_candidate_id": {"type": ["string", "null"]},
+    "trend_validation": {"enum": ["complete", "pending", "not_applicable"]}
+  },
+  "$defs": {
+    "score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "rationale"],
+      "properties": {
+        "value": {"type": "integer", "minimum": 1, "maximum": 5},
+        "rationale": {"type": "string", "minLength": 1}
+      }
+    }
+  }
+}
