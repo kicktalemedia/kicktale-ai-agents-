@@ -24,7 +24,7 @@ The Orchestrator coordinates stages, tracks versions, enforces quality gates and
 - Orchestration: `skills/orchestrator/SKILL.md`
 
 ## Executable agents
-Topic Discovery, Trend & Opportunity, Research, Fact Checking and Story Selection have Python implementations with structured validation and tests. Research now supports optional Tavily source discovery; the search adapter is inactive unless an API key is configured and the research call is explicitly run. Search results are leads, not independent verification.
+Topic Discovery, Trend & Opportunity, Research, Fact Checking and Story Selection have Python implementations with structured validation and tests. The first five agents are connected by a serial, resumable development pipeline. Research now supports optional Tavily source discovery; the search adapter is inactive unless an API key is configured and the research call is explicitly run. Search results are leads, not independent verification.
 - [Research agent](src/production_orchestrator/research.py)
 - [Live research and model setup](docs/LIVE_RESEARCH_AND_MODEL_RUNTIME.md)
 - [Tavily source discovery adapter](src/production_orchestrator/research_sources/tavily.py)
@@ -33,6 +33,10 @@ Topic Discovery, Trend & Opportunity, Research, Fact Checking and Story Selectio
 - [Fact Checking design](docs/FACT_CHECKING_AGENT.md)
 - [Story Selection agent](src/production_orchestrator/story_selection.py)
 - [Story Selection design](docs/STORY_SELECTION_AGENT.md)
+
+## Orchestrated execution
+- [Early pipeline runner](src/production_orchestrator/pipeline.py) connects the first five agents with explicit stage gates.
+- [Pipeline architecture and setup](docs/ORCHESTRATED_AGENT_PIPELINE.md)
 
 ## Contracts and architecture
 JSON Schemas are in `contracts/schemas/`. The provider-neutral Orchestrator tracks stages, versions and release fingerprints and requires exact-version human approval before publishing. See `docs/ORCHESTRATOR_DESIGN.md`, `docs/AGENT_CONTRACTS.md`, and `docs/AI_PROVIDER_EVALUATION.md`.

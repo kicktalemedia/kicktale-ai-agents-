@@ -1,0 +1,185 @@
+"""Serial orchestration for the first five evidence-first agents."""
+from __future__ import annotations
+from typing import Any
+from uuid import uuid4
+
+from production_orchestrator.agent_runtime import AgentRuntime, AgentRuntimeError
+from production_orchestrator.engine import Orchestrator, WorkflowError
+from production_orchestrator.topic_discovery import TopicDiscoveryAgent
+from production_orchestrator.trend_opportunity import TrendOpportunityAgent
+from production_orchestrator.research import ResearchAgent
+from production_orchestrator.fact_checking import FactCheckingAgent
+from production_orchestrator.story_selection import StorySelectionAgent
+
+
+class EarlyPipelineRunner:
+    """Run Discovery -> Trend -> Research -> Fact Check -> Story Selection."""
+
+    def __init__(self, orchestrator: Orchestrator, runtime: AgentRuntime, *,
+                 topic_agent=None, trend_agent=None, research_agent=None,
+                 fact_check_agent=None, selection_agent=None):
+        self.orchestrator = orchestrator
+        self.topic = topic_agent or TopicDiscoveryAgent(runtime)
+        self.trend = trend_agent or TrendOpportunityAgent(runtime)
+        self.research = research_agent or ResearchAgent(runtime)
+        self.fact_check = fact_check_agent or FactCheckingAgent(runtime)
+        self.selection = selection_agent or StorySelectionAgent(runtime)
+
+    def run(self, job_id: str, *, trend_evidence=None, competitor_evidence=None,
+            audience_feedback=None, source_provider=None,
+            source_material_by_candidate=None, research_brief_overrides=None,
+            editorial_constraints=None, max_results_per_query=5):
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] != "DISCOVERY":
+            raise WorkflowError(f"Pipeline must start at DISCOVERY, not {job['current_stage']}.")
+        channel = job.get("channel_config") or {}
+        missing = [k for k in ("niche", "audience", "language")
+                   if not isinstance(channel.get(k), str) or not channel[k].strip()]
+        if missing:
+            return {"job_id": job_id, "status": "needs_input",
+                    "stopped_at": "DISCOVERY", "summary": "Missing channel configuration: " + ", ".join(missing)}
+        outputs = job.get("pipeline_outputs", {})
+
+        try:
+            discovery = self.topic.discover(self._handoff(job, "DISCOVERY", "Create 3-5 distinct story candidates."), channel)
+            if not self._advance(job_id, "DISCOVERY", discovery, outputs):
+                return self._report(job_id, "DISCOVERY", discovery)
+            candidates = discovery["structured_output"]["candidates"]
+
+            trend = self.trend.analyze(
+                self._handoff(job, "OPPORTUNITY_ANALYSIS", "Assess all candidates against supplied signals."),
+                channel, candidates, trend_evidence=trend_evidence or [],
+                competitor_evidence=competitor_evidence or [],
+                audience_feedback=audience_feedback or [],
+            )
+            if not self._advance(job_id, "OPPORTUNITY_ANALYSIS", trend, outputs):
+                return self._report(job_id, "OPPORTUNITY_ANALYSIS", trend)
+            trend_map = {x["candidate_id"]: x for x in trend["structured_output"]["assessments"]}
+
+            if source_provider is None and source_material_by_candidate is None:
+                return self._stop(job_id, "RESEARCH", outputs,
+                    "Provide a live source provider or source material for each candidate.")
+            research_records = []
+            for candidate in candidates:
+                cid = candidate["candidate_id"]
+                override = (research_brief_overrides or {}).get(cid, {})
+                brief = {
+                    "research_question": override.get("research_question") or
+                        f"What reliable evidence establishes the events and context of {candidate['topic']} — {candidate['angle']}?",
+                    "topic": candidate["topic"], "angle": candidate["angle"],
+                    "search_queries": override.get("search_queries") or [
+                        f"{candidate['topic']} primary sources",
+                        f"{candidate['topic']} independent reporting",
+                    ],
+                }
+                handoff = self._handoff(job, "RESEARCH", f"Research candidate {cid}; cite only supplied source records.")
+                if source_provider is not None:
+                    result = self.research.research_from_web(
+                        handoff, brief, source_provider=source_provider,
+                        max_results_per_query=max_results_per_query)
+                else:
+                    result = self.research.research(
+                        handoff, brief, source_material=(source_material_by_candidate or {}).get(cid, []))
+                if result.get("status") != "ready":
+                    outputs["RESEARCH"] = research_records + [{"candidate_id": cid, "result": result}]
+                    self._finish(job_id, "RESEARCH", result, outputs)
+                    return self._report(job_id, "RESEARCH", result)
+                dossier = result.get("structured_output", {})
+                sources = result.get("source_material") if source_provider is not None else (source_material_by_candidate or {}).get(cid, [])
+                if not sources:
+                    return self._stop(job_id, "RESEARCH", outputs,
+                        f"No full source records retained for candidate {cid}; fact checking cannot proceed.")
+                research_records.append({"candidate_id": cid, "research_dossier": dossier, "source_material": sources})
+
+            outputs["RESEARCH"] = research_records
+            self._finish(job_id, "RESEARCH", {"status": "ready", "summary": "Research completed for all candidates."}, outputs)
+
+            checked = []
+            for record in research_records:
+                cid, dossier = record["candidate_id"], record["research_dossier"]
+                claims = dossier.get("claim_candidates", [])
+                if not claims:
+                    return self._stop(job_id, "FACT_CHECK", outputs,
+                        f"Research produced no claims for {cid}; more evidence is needed.")
+                result = self.fact_check.audit(
+                    self._handoff(job, "FACT_CHECK", f"Audit every exact claim for {cid}."),
+                    [{"claim_id": c["claim_id"], "text": c["claim"]} for c in claims],
+                    source_material=record["source_material"],
+                    audit_scope={"coverage": "research_claim_text_only",
+                                 "artifact_id": f"{job_id}-{cid}-research", "artifact_version": "1"})
+                if result.get("status") != "ready":
+                    outputs["FACT_CHECK"] = checked + [{"candidate_id": cid, "result": result}]
+                    self._finish(job_id, "FACT_CHECK", result, outputs)
+                    return self._report(job_id, "FACT_CHECK", result)
+                topic = next(c["topic"] for c in candidates if c["candidate_id"] == cid)
+                angle = next(c["angle"] for c in candidates if c["candidate_id"] == cid)
+                checked.append({"candidate_id": cid, "topic": topic, "angle": angle,
+                    "research_dossier": dossier, "fact_check_report": result["structured_output"],
+                    "trend_assessment": trend_map.get(cid)})
+
+            outputs["FACT_CHECK"] = [{"candidate_id": x["candidate_id"], "fact_check_report": x["fact_check_report"]} for x in checked]
+            self._finish(job_id, "FACT_CHECK", {"status": "ready", "summary": "All researched claims independently audited."}, outputs)
+
+            selection = self.selection.select(
+                self._handoff(job, "STORY_SELECTION", "Select the strongest eligible candidate or reject all."),
+                checked, channel_config=channel, editorial_constraints=editorial_constraints or {})
+            if selection.get("status") != "ready":
+                self._finish(job_id, "STORY_SELECTION", selection, outputs)
+                return self._report(job_id, "STORY_SELECTION", selection)
+            report = selection["structured_output"]
+            selected = report.get("selected_candidate_id")
+            assessment = next((a for a in report["assessments"] if a["candidate_id"] == selected), None)
+            if report["decision"] != "select" or (assessment and assessment["eligibility"] != "eligible"):
+                reason = "No candidate selected." if report["decision"] != "select" else "Selected candidate is conditional; required actions must be resolved."
+                self._finish(job_id, "STORY_SELECTION", {"status": "needs_revision", "summary": reason}, outputs)
+                outputs["STORY_SELECTION"] = selection
+                job = self.orchestrator.get_job(job_id)
+                job["pipeline_outputs"] = outputs
+                self.orchestrator.store.save(job)
+                return self._report(job_id, "STORY_SELECTION", selection)
+            outputs["STORY_SELECTION"] = selection
+            self._finish(job_id, "STORY_SELECTION", {"status": "ready", "summary": "One evidence-eligible story selected."}, outputs)
+            return {"job_id": job_id, "status": "ready",
+                    "current_stage": self.orchestrator.get_job(job_id)["current_stage"],
+                    "selected_candidate_id": selected, "outputs": outputs}
+        except (AgentRuntimeError, WorkflowError) as exc:
+            current = self.orchestrator.get_job(job_id)["current_stage"]
+            if current in {"DISCOVERY", "OPPORTUNITY_ANALYSIS", "RESEARCH", "FACT_CHECK", "STORY_SELECTION"}:
+                self._finish(job_id, current, {"status": "failed", "summary": f"{type(exc).__name__}: {exc}"}, outputs)
+            return {"job_id": job_id, "status": "failed", "stopped_at": current,
+                    "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
+
+    @staticmethod
+    def _handoff(job, stage, instructions):
+        return {"handoff_id": f"{job['job_id']}-{stage.lower()}-{uuid4().hex[:10]}",
+                "job_id": job["job_id"], "content_id": job["content_id"],
+                "stage": stage, "instructions": instructions}
+
+    def _advance(self, job_id, stage, result, outputs):
+        if result.get("status") != "ready":
+            self._finish(job_id, stage, result, outputs)
+            return False
+        outputs[stage] = result
+        self._finish(job_id, stage, {"status": "ready", "summary": result.get("summary", "Stage ready.")}, outputs)
+        return True
+
+    def _finish(self, job_id, stage, result, outputs):
+        status = result.get("status", "failed")
+        if status not in {"ready", "needs_revision", "blocked", "needs_input", "failed"}:
+            status = "failed"
+        job = self.orchestrator.complete_stage(
+            job_id, stage, status,
+            output_artifact_ids=[f"{job_id}-{stage.lower()}-attempt-{len(self.orchestrator.get_job(job_id)['stage_runs']) + 1}"],
+            notes=result.get("summary", ""))
+        job["pipeline_outputs"] = outputs
+        self.orchestrator.store.save(job)
+
+    def _stop(self, job_id, stage, outputs, summary):
+        self._finish(job_id, stage, {"status": "needs_input", "summary": summary}, outputs)
+        return self._report(job_id, stage, {"status": "needs_input", "summary": summary})
+
+    def _report(self, job_id, stage, result):
+        job = self.orchestrator.get_job(job_id)
+        return {"job_id": job_id, "status": result.get("status", "failed"),
+                "stopped_at": stage, "current_stage": job["current_stage"],
+                "summary": result.get("summary", ""), "outputs": job.get("pipeline_outputs", {})}

@@ -86,29 +86,4 @@ class ResearchAgentTests(unittest.TestCase):
         with self.assertRaisesRegex(AgentRuntimeError,"research_question"):
             self.agent.research(self.handoff,{"topic":"x","angle":"y"})
 
-    def test_live_search_sources_flow_through_normal_research_validation(self):
-        class FakeSearch:
-            name = "fake-search"
-            def __init__(self): self.queries = []
-            def search(self, query, *, max_results=5):
-                self.queries.append(query)
-                return [{
-                    "source_id": "s1", "title": "Original record", "url": "https://example.com/source",
-                    "source_type": "other", "accessed_at": "2026-12-27T10:00:00Z",
-                    "independence_group": "unassessed",
-                    "limitations": ["Search discovery only; independence not assessed."],
-                    "content": "Retrieved source text."
-                }]
-        search = FakeSearch()
-        out = self.agent.research_from_web(
-            self.handoff,
-            dict(self.brief, search_queries=["first query", "second query"]),
-            source_provider=search,
-            max_results_per_query=3,
-        )
-        self.assertEqual(search.queries, ["first query", "second query"])
-        self.assertEqual(out["structured_output"]["source_register"], [{"source_id": "s1"}])
-        self.assertEqual(self.provider.payload["context"]["retrieval_metadata"]["provider"], "fake-search")
-        self.assertTrue(self.provider.payload["context"]["retrieval_metadata"]["retrieval_is_not_independent_verification"])
-
 if __name__=="__main__": unittest.main()

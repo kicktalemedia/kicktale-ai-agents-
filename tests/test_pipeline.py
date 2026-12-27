@@ -1,0 +1,50 @@
+import tempfile, unittest
+from production_orchestrator.engine import JsonJobStore, Orchestrator
+from production_orchestrator.pipeline import EarlyPipelineRunner
+
+def sc(): return {"value":4,"rationale":"Editorial assessment."}
+def cand(cid):
+ return {"candidate_id":cid,"topic":"A documented event","angle":"An overlooked decision","audience_promise":"Explain it","hook_concept":"A choice","demand_signals":[],"evidence_leads":["record"],"counterpoints":[],"visual_opportunities":[],"format_fit":[],"risk_notes":[],"scores":{k:sc() for k in ("curiosity","distinctiveness","evidence_availability","narrative_potential","visual_potential","audience_fit","feasibility")}}
+def src():
+ return {"source_id":"s1","title":"Record","source_type":"primary","accessed_at":"2026-12-27T00:00:00Z","independence_group":"publisher","limitations":[],"url":"https://example.org","content":"Text"}
+def dossier():
+ return {"research_brief":{"research_question":"What happened?","scope":"Event","summary":"Summary"},"source_register":[{"source_id":"s1"}],"claim_candidates":[{"claim_id":"c1","claim":"The event happened.","claim_type":"fact","confidence":"medium","evidence_notes":"Record","supporting_source_ids":["s1"],"contradicting_source_ids":[]}],"chronology":[{"event":"Event happened","source_ids":["s1"]}],"disagreements":[],"research_gaps":[],"limitations":[],"supportable_angles":["An overlooked decision"]}
+def report():
+ return {"audit_scope":{"coverage":"claim_text_only"},"claim_results":[{"claim_id":"c1","claim_text":"The event happened.","verdict":"supported","confidence":"high","rationale":"Supported by record.","recommended_action":"keep","severity":"minor","supporting_source_ids":["s1"],"contradicting_source_ids":[]}],"overall_summary":"Supported.","blockers":[],"coverage_limitations":[]}
+class Topic:
+ def discover(self,*a): return {"status":"ready","summary":"shortlist","structured_output":{"candidates":[cand("a"),cand("b"),cand("c")]}}
+class Trend:
+ def analyze(self,h,c,cs,**kw): return {"status":"ready","summary":"assessed","structured_output":{"assessments":[{"candidate_id":x["candidate_id"]} for x in cs]}}
+class Research:
+ def research(self,h,b,*,source_material): return {"status":"ready","summary":"dossier","structured_output":dossier()}
+class Fact:
+ def audit(self,h,claims,*,source_material,audit_scope): return {"status":"ready","summary":"audit","structured_output":report()}
+class Select:
+ def __init__(self,decision="select",eligibility="eligible"): self.decision,self.eligibility=decision,eligibility
+ def select(self,h,cs,**kw): return {"status":"ready","summary":"selection","structured_output":{"decision":self.decision,"selected_candidate_id":cs[0]["candidate_id"] if self.decision=="select" else None,"assessments":[{"candidate_id":c["candidate_id"],"eligibility":self.eligibility,"required_actions":[]} for c in cs]}}
+class PipelineTests(unittest.TestCase):
+ def setUp(self):
+  self.tmp=tempfile.TemporaryDirectory(); self.o=Orchestrator(JsonJobStore(self.tmp.name))
+  self.o.create_job("job_pipeline_01","content",{"niche":"configured","audience":"configured","language":"English"})
+ def tearDown(self): self.tmp.cleanup()
+ def runner(self,selection=None):
+  return EarlyPipelineRunner(self.o,object(),topic_agent=Topic(),trend_agent=Trend(),research_agent=Research(),fact_check_agent=Fact(),selection_agent=selection or Select())
+ def materials(self): return {x:[src()] for x in ("a","b","c")}
+ def test_runs_five_stages_then_stops_at_story_edit(self):
+  r=self.runner().run("job_pipeline_01",source_material_by_candidate=self.materials())
+  self.assertEqual(r["status"],"ready"); self.assertEqual(r["selected_candidate_id"],"a"); self.assertEqual(r["current_stage"],"STORY_EDIT")
+  self.assertEqual([x["stage"] for x in self.o.get_job("job_pipeline_01")["stage_runs"]],["DISCOVERY","OPPORTUNITY_ANALYSIS","RESEARCH","FACT_CHECK","STORY_SELECTION"])
+ def test_requires_sources_before_research(self):
+  r=self.runner().run("job_pipeline_01")
+  self.assertEqual(r["status"],"needs_input"); self.assertEqual(r["current_stage"],"RESEARCH")
+ def test_reject_all_does_not_advance(self):
+  r=self.runner(Select("reject_all")).run("job_pipeline_01",source_material_by_candidate=self.materials())
+  self.assertEqual(r["current_stage"],"STORY_SELECTION"); self.assertEqual(self.o.get_job("job_pipeline_01")["stage_runs"][-1]["status"],"needs_revision")
+ def test_conditional_story_does_not_advance(self):
+  r=self.runner(Select(eligibility="conditional")).run("job_pipeline_01",source_material_by_candidate=self.materials())
+  self.assertEqual(r["current_stage"],"STORY_SELECTION"); self.assertEqual(self.o.get_job("job_pipeline_01")["stage_runs"][-1]["status"],"needs_revision")
+ def test_requires_channel_config(self):
+  self.o.create_job("job_empty_config","content2",{})
+  r=self.runner().run("job_empty_config")
+  self.assertEqual(r["status"],"needs_input"); self.assertEqual(self.o.get_job("job_empty_config")["current_stage"],"DISCOVERY")
+if __name__=="__main__": unittest.main()

@@ -97,10 +97,13 @@ class ResearchAgent:
             "result_count": len(discovered),
             "retrieval_is_not_independent_verification": True,
         }
-        return self.research(
+        result = self.research(
             handoff, research_brief, source_material=discovered,
             retrieval_metadata=metadata,
         )
+        # Preserve exact retrieved records for the independent Fact Checking handoff.
+        result["source_material"] = discovered
+        return result
 
     @staticmethod
     def _validate_sources(sources: list[dict[str, Any]]) -> None:
