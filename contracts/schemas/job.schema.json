@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/contracts/schemas/job.schema.json",
+  "title": "Production Job",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["job_id", "content_id", "created_at", "updated_at", "status", "current_stage", "channel_config", "stage_runs", "artifact_ids"],
+  "properties": {
+    "job_id": {"type": "string", "minLength": 1},
+    "content_id": {"type": "string", "minLength": 1},
+    "created_at": {"type": "string", "format": "date-time"},
+    "updated_at": {"type": "string", "format": "date-time"},
+    "status": {"type": "string", "enum": ["active", "needs_input", "blocked", "awaiting_approval", "published", "failed", "completed"]},
+    "current_stage": {"type": "string", "enum": ["DISCOVERY", "OPPORTUNITY_ANALYSIS", "RESEARCH", "FACT_CHECK", "STORY_SELECTION", "STORY_EDIT", "SCRIPT", "SCRIPT_REVIEW", "VISUAL_PLAN", "VOICEOVER", "VIDEO_EDIT", "QC", "PACKAGING", "FINAL_HUMAN_APPROVAL", "PUBLISH", "PERFORMANCE_REVIEW", "COMPLETED"]},
+    "channel_config": {"type": "object"},
+    "stage_runs": {"type": "array", "items": {"type": "object", "required": ["stage", "status", "attempt", "started_at"], "properties": {"stage": {"type": "string"}, "status": {"type": "string", "enum": ["running", "ready", "needs_revision", "blocked", "needs_input", "failed"]}, "attempt": {"type": "integer", "minimum": 1}, "started_at": {"type": "string", "format": "date-time"}, "finished_at": {"type": "string", "format": "date-time"}, "input_artifact_ids": {"type": "array", "items": {"type": "string"}}, "output_artifact_ids": {"type": "array", "items": {"type": "string"}}, "notes": {"type": "string"}}, "additionalProperties": false}},
+    "artifact_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "release_artifact_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "release_fingerprint": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
+    "approval": {"$ref": "approval.schema.json"},
+    "published_record": {"type": "object"},
+    "errors": {"type": "array", "items": {"type": "object"}}
+  }
+}
