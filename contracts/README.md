@@ -9,6 +9,7 @@ These versioned JSON contracts are the canonical interfaces between agents. Agen
 - schemas/source.schema.json — source provenance and evidence location.
 - schemas/handoff.schema.json — typed agent-to-agent request/response envelope.
 - schemas/approval.schema.json — human approval tied to an exact release fingerprint.
+- schemas/topic_discovery.schema.json — structured 3–5 candidate shortlist and seven-dimension editorial scorecard.
 
 ## Rules
 1. Use ISO 8601 UTC timestamps.
