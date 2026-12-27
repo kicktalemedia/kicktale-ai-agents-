@@ -22,29 +22,38 @@ class Fact:
 class Select:
  def __init__(self,decision="select",eligibility="eligible"): self.decision,self.eligibility=decision,eligibility
  def select(self,h,cs,**kw): return {"status":"ready","summary":"selection","structured_output":{"decision":self.decision,"selected_candidate_id":cs[0]["candidate_id"] if self.decision=="select" else None,"assessments":[{"candidate_id":c["candidate_id"],"eligibility":self.eligibility,"required_actions":[]} for c in cs]}}
+class Editor:
+ def __init__(self,decision="GO"): self.decision=decision
+ def edit(self,h,candidate,*,channel_config):
+  return {"status":"ready","summary":"edited","structured_output":{"decision":self.decision,"editorial_assessment":"Clear evidence-led narrative.","story_thesis":"The event illustrates a documented decision.","audience_promise":"Understand the decision.","beat_sheet":[{"beat_id":"b1","purpose":"Context","summary":"Explain the event.","claim_ids":["c1"]}],"evidence_to_beat_map":[{"beat_id":"b1","claim_ids":["c1"]}],"counterarguments":[],"exclusions_and_qualifications":[],"emotional_arc":"Curiosity to understanding.","visual_opportunities":["Use sourced documents."],"pacing_risks":[],"limitations":[]}}
+class Writer:
+ def write(self,h,brief,candidate,*,channel_config):
+  return {"status":"ready","summary":"scripted","structured_output":{"working_title":"The Decision","title_alternatives":["A Different Choice"],"format":"configured","audience_promise":"Understand the decision.","hook":"One documented decision changed the story.","scenes":[{"scene_id":"scene-1","purpose":"Context","narration":"The event happened.","factual_content":True,"claim_ids":["c1"],"on_screen_text":["The event"]}],"pronunciation_notes":[],"ending_payoff":"Return to the opening question.","source_and_caveat_appendix":["Claim c1: The event happened."],"estimated_duration_seconds":30,"evaluation":{k:{"score":4,"rationale":"Meets the editorial standard."} for k in ("truthfulness","hook_clarity","narrative_coherence","emotional_relevance","natural_speech","pacing","originality","payoff","comprehension")},"limitations":[]}}
 class PipelineTests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory(); self.o=Orchestrator(JsonJobStore(self.tmp.name))
   self.o.create_job("job_pipeline_01","content",{"niche":"configured","audience":"configured","language":"English"})
  def tearDown(self): self.tmp.cleanup()
- def runner(self,selection=None):
-  return EarlyPipelineRunner(self.o,object(),topic_agent=Topic(),trend_agent=Trend(),research_agent=Research(),fact_check_agent=Fact(),selection_agent=selection or Select())
+ def runner(self,selection=None,editor=None):
+  return EarlyPipelineRunner(self.o,object(),topic_agent=Topic(),trend_agent=Trend(),research_agent=Research(),fact_check_agent=Fact(),selection_agent=selection or Select(),story_editor=editor or Editor(),scriptwriter=Writer())
  def materials(self): return {x:[src()] for x in ("a","b","c")}
- def test_runs_five_stages_then_stops_at_story_edit(self):
+ def test_runs_seven_stages_and_stops_for_human_script_review(self):
   r=self.runner().run("job_pipeline_01",source_material_by_candidate=self.materials())
-  self.assertEqual(r["status"],"ready"); self.assertEqual(r["selected_candidate_id"],"a"); self.assertEqual(r["current_stage"],"STORY_EDIT")
-  self.assertEqual([x["stage"] for x in self.o.get_job("job_pipeline_01")["stage_runs"]],["DISCOVERY","OPPORTUNITY_ANALYSIS","RESEARCH","FACT_CHECK","STORY_SELECTION"])
+  self.assertEqual(r["status"],"ready"); self.assertEqual(r["selected_candidate_id"],"a")
+  self.assertEqual(r["current_stage"],"SCRIPT_REVIEW"); self.assertTrue(r["awaiting_human_script_review"])
+  self.assertEqual([x["stage"] for x in self.o.get_job("job_pipeline_01")["stage_runs"]],["DISCOVERY","OPPORTUNITY_ANALYSIS","RESEARCH","FACT_CHECK","STORY_SELECTION","STORY_EDIT","SCRIPT"])
  def test_requires_sources_before_research(self):
-  r=self.runner().run("job_pipeline_01")
-  self.assertEqual(r["status"],"needs_input"); self.assertEqual(r["current_stage"],"RESEARCH")
+  r=self.runner().run("job_pipeline_01"); self.assertEqual(r["status"],"needs_input"); self.assertEqual(r["current_stage"],"RESEARCH")
  def test_reject_all_does_not_advance(self):
   r=self.runner(Select("reject_all")).run("job_pipeline_01",source_material_by_candidate=self.materials())
   self.assertEqual(r["current_stage"],"STORY_SELECTION"); self.assertEqual(self.o.get_job("job_pipeline_01")["stage_runs"][-1]["status"],"needs_revision")
  def test_conditional_story_does_not_advance(self):
   r=self.runner(Select(eligibility="conditional")).run("job_pipeline_01",source_material_by_candidate=self.materials())
   self.assertEqual(r["current_stage"],"STORY_SELECTION"); self.assertEqual(self.o.get_job("job_pipeline_01")["stage_runs"][-1]["status"],"needs_revision")
+ def test_story_editor_revise_stops_before_script(self):
+  r=self.runner(editor=Editor("REVISE")).run("job_pipeline_01",source_material_by_candidate=self.materials())
+  self.assertEqual(r["current_stage"],"STORY_EDIT"); self.assertEqual(self.o.get_job("job_pipeline_01")["stage_runs"][-1]["status"],"needs_revision")
  def test_requires_channel_config(self):
   self.o.create_job("job_empty_config","content2",{})
-  r=self.runner().run("job_empty_config")
-  self.assertEqual(r["status"],"needs_input"); self.assertEqual(self.o.get_job("job_empty_config")["current_stage"],"DISCOVERY")
+  r=self.runner().run("job_empty_config"); self.assertEqual(r["status"],"needs_input"); self.assertEqual(self.o.get_job("job_empty_config")["current_stage"],"DISCOVERY")
 if __name__=="__main__": unittest.main()

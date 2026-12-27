@@ -10,6 +10,8 @@ from production_orchestrator.trend_opportunity import TrendOpportunityAgent
 from production_orchestrator.research import ResearchAgent
 from production_orchestrator.fact_checking import FactCheckingAgent
 from production_orchestrator.story_selection import StorySelectionAgent
+from production_orchestrator.story_editor import StoryEditorAgent
+from production_orchestrator.scriptwriting import ScriptwritingAgent
 
 
 class EarlyPipelineRunner:
@@ -17,13 +19,15 @@ class EarlyPipelineRunner:
 
     def __init__(self, orchestrator: Orchestrator, runtime: AgentRuntime, *,
                  topic_agent=None, trend_agent=None, research_agent=None,
-                 fact_check_agent=None, selection_agent=None):
+                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None):
         self.orchestrator = orchestrator
         self.topic = topic_agent or TopicDiscoveryAgent(runtime)
         self.trend = trend_agent or TrendOpportunityAgent(runtime)
         self.research = research_agent or ResearchAgent(runtime)
         self.fact_check = fact_check_agent or FactCheckingAgent(runtime)
         self.selection = selection_agent or StorySelectionAgent(runtime)
+        self.story_editor = story_editor or StoryEditorAgent(runtime)
+        self.scriptwriter = scriptwriter or ScriptwritingAgent(runtime)
 
     def run(self, job_id: str, *, trend_evidence=None, competitor_evidence=None,
             audience_feedback=None, source_provider=None,
@@ -139,12 +143,41 @@ class EarlyPipelineRunner:
                 return self._report(job_id, "STORY_SELECTION", selection)
             outputs["STORY_SELECTION"] = selection
             self._finish(job_id, "STORY_SELECTION", {"status": "ready", "summary": "One evidence-eligible story selected."}, outputs)
-            return {"job_id": job_id, "status": "ready",
-                    "current_stage": self.orchestrator.get_job(job_id)["current_stage"],
-                    "selected_candidate_id": selected, "outputs": outputs}
+
+            selected_candidate = next(x for x in checked if x["candidate_id"] == selected)
+            editorial = self.story_editor.edit(
+                self._handoff(job, "STORY_EDIT", "Create an evidence-mapped story brief for the selected candidate."),
+                selected_candidate, channel_config=channel)
+            if editorial.get("status") != "ready":
+                outputs["STORY_EDIT"] = editorial
+                self._finish(job_id, "STORY_EDIT", editorial, outputs)
+                return self._report(job_id, "STORY_EDIT", editorial)
+            editorial_brief = editorial["structured_output"]
+            if editorial_brief.get("decision") != "GO":
+                stage_status = "blocked" if editorial_brief.get("decision") == "REJECT" else "needs_revision"
+                outputs["STORY_EDIT"] = editorial
+                self._finish(job_id, "STORY_EDIT", {"status": stage_status, "summary": f"Story Editor decision: {editorial_brief.get('decision')}."}, outputs)
+                return self._report(job_id, "STORY_EDIT", {"status": stage_status, "summary": "Story editing gate did not approve this angle."})
+            outputs["STORY_EDIT"] = editorial
+            self._finish(job_id, "STORY_EDIT", {"status": "ready", "summary": "Evidence-mapped story brief approved."}, outputs)
+
+            script_result = self.scriptwriter.write(
+                self._handoff(job, "SCRIPT", "Write natural narration using only the approved story brief and fact-checked claims."),
+                editorial_brief, selected_candidate, channel_config=channel)
+            if script_result.get("status") != "ready":
+                outputs["SCRIPT"] = script_result
+                self._finish(job_id, "SCRIPT", script_result, outputs)
+                return self._report(job_id, "SCRIPT", script_result)
+            outputs["SCRIPT"] = script_result
+            self._finish(job_id, "SCRIPT", {"status": "ready", "summary": "Script drafted and structurally validated; awaiting human script review."}, outputs)
+            current = self.orchestrator.get_job(job_id)["current_stage"]
+            return {"job_id": job_id, "status": "ready", "current_stage": current,
+                    "selected_candidate_id": selected,
+                    "awaiting_human_script_review": current == "SCRIPT_REVIEW",
+                    "outputs": outputs}
         except (AgentRuntimeError, WorkflowError) as exc:
             current = self.orchestrator.get_job(job_id)["current_stage"]
-            if current in {"DISCOVERY", "OPPORTUNITY_ANALYSIS", "RESEARCH", "FACT_CHECK", "STORY_SELECTION"}:
+            if current in {"DISCOVERY", "OPPORTUNITY_ANALYSIS", "RESEARCH", "FACT_CHECK", "STORY_SELECTION", "STORY_EDIT", "SCRIPT"}:
                 self._finish(job_id, current, {"status": "failed", "summary": f"{type(exc).__name__}: {exc}"}, outputs)
             return {"job_id": job_id, "status": "failed", "stopped_at": current,
                     "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
