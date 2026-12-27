@@ -110,13 +110,17 @@ class OrchestratorTests(unittest.TestCase):
         with self.assertRaises(WorkflowError):
             self.orchestrator.set_release_candidate("job_test_01", artifacts)
 
-    def test_script_review_can_be_configured_off(self):
-        store = JsonJobStore(self.temp.name)
-        orchestrator = Orchestrator(store, require_script_review=False)
-        orchestrator.create_job("job_test_02", "content_02")
-        orchestrator.complete_stage("job_test_02", "DISCOVERY", "ready")
-        job = orchestrator.complete_stage("job_test_02", "OPPORTUNITY_ANALYSIS", "ready")
-        self.assertEqual(job["current_stage"], "RESEARCH")
+    def test_script_review_cannot_be_disabled(self):
+        with self.assertRaises(WorkflowError):
+            Orchestrator(JsonJobStore(self.temp.name), require_script_review=False)
+
+    def test_script_review_cannot_be_completed_without_dedicated_approval(self):
+        job = self.orchestrator.get_job("job_test_01")
+        job["current_stage"] = "SCRIPT_REVIEW"
+        job["pipeline_outputs"] = {"SCRIPT": {"structured_output": {"working_title": "Draft", "scenes": [{"scene_id": "s1", "narration": "Words."}]}}}
+        self.orchestrator.store.save(job)
+        with self.assertRaises(WorkflowError):
+            self.orchestrator.complete_stage("job_test_01", "SCRIPT_REVIEW", "ready")
 
 
 if __name__ == "__main__":
