@@ -20,6 +20,7 @@ from production_orchestrator.video_editing import FFmpegVideoEditor
 from production_orchestrator.quality_control import QualityControlAgent
 from production_orchestrator.packaging import PackagingAgent
 from production_orchestrator.thumbnail import FFmpegThumbnailGenerator
+from production_orchestrator.performance_learning import PerformanceLearningAgent
 
 
 class EarlyPipelineRunner:
@@ -42,6 +43,7 @@ class EarlyPipelineRunner:
         self.quality_control = quality_control or QualityControlAgent()
         self.packaging_agent = packaging_agent or PackagingAgent(runtime)
         self.thumbnail_generator = thumbnail_generator or FFmpegThumbnailGenerator()
+        self.performance_learning = PerformanceLearningAgent(runtime)
 
     def run(self, job_id: str, *, trend_evidence=None, competitor_evidence=None,
             audience_feedback=None, source_provider=None,
@@ -428,6 +430,49 @@ class EarlyPipelineRunner:
             return {"job_id": job_id, "status": "failed", "stopped_at": current,
                 "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
 
+
+
+    def run_performance_review(self, job_id: str, *, metrics, reporting_window,
+                               data_sources, baseline_metrics=None,
+                               audience_feedback_themes=None, video_context=None,
+                               output_dir="artifacts/performance"):
+        """Analyze real post-publication metrics without inventing missing analytics."""
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] != "PERFORMANCE_REVIEW":
+            raise WorkflowError("Performance Learning requires PERFORMANCE_REVIEW after publication.")
+        published_record = job.get("published_record")
+        if not isinstance(published_record, dict):
+            return self._stop(job_id, "PERFORMANCE_REVIEW", job.get("pipeline_outputs", {}),
+                              "A verified published record is required before performance analysis.")
+        outputs = job.get("pipeline_outputs", {})
+        try:
+            result = self.performance_learning.review(
+                self._handoff(job, "PERFORMANCE_REVIEW",
+                    "Analyze only the supplied platform metrics; distinguish observations from hypotheses."),
+                published_record=published_record, metrics=metrics,
+                reporting_window=reporting_window, data_sources=data_sources,
+                baseline_metrics=baseline_metrics or {},
+                audience_feedback_themes=audience_feedback_themes or [],
+                video_context=video_context or {})
+            if result.get("status") != "ready":
+                outputs["PERFORMANCE_REVIEW"] = result
+                self._finish(job_id, "PERFORMANCE_REVIEW", result, outputs)
+                return self._report(job_id, "PERFORMANCE_REVIEW", result)
+            outputs["PERFORMANCE_REVIEW"] = result
+            self._finish(job_id, "PERFORMANCE_REVIEW", {
+                "status": "ready",
+                "summary": "Performance review recorded using supplied analytics; recommendations are hypotheses, not guarantees."
+            }, outputs)
+            return {"job_id": job_id, "status": "ready",
+                    "current_stage": self.orchestrator.get_job(job_id)["current_stage"],
+                    "outputs": outputs}
+        except (AgentRuntimeError, WorkflowError, OSError, ValueError) as exc:
+            current = self.orchestrator.get_job(job_id)["current_stage"]
+            if current == "PERFORMANCE_REVIEW":
+                self._finish(job_id, current, {"status": "failed",
+                    "summary": f"{type(exc).__name__}: {exc}"}, outputs)
+            return {"job_id": job_id, "status": "failed", "stopped_at": current,
+                    "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
 
     def prepare_release_candidate(self, job_id: str):
         """Hash the exact final video/package assets for the human approval gate."""
