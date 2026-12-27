@@ -1,0 +1,338 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:kicktale:contracts:trend-opportunity:v1",
+  "title": "Trend & Opportunity Analysis",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "checked_at",
+    "evidence_coverage",
+    "assessments",
+    "recommendation",
+    "limitations"
+  ],
+  "properties": {
+    "checked_at": {
+      "type": "string",
+      "format": "date"
+    },
+    "evidence_coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "gaps",
+        "signals_reviewed"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "none"
+          ]
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "signals_reviewed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "assessments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "candidate_id",
+          "trend_status",
+          "opportunity_status",
+          "evidence_ids",
+          "demand_analysis",
+          "freshness_analysis",
+          "competition_analysis",
+          "channel_fit_analysis",
+          "narrative_opportunity",
+          "counter_signals",
+          "risks",
+          "scores",
+          "next_actions"
+        ],
+        "properties": {
+          "candidate_id": {
+            "type": "string"
+          },
+          "trend_status": {
+            "enum": [
+              "supported",
+              "mixed",
+              "weak",
+              "not_assessed"
+            ]
+          },
+          "opportunity_status": {
+            "enum": [
+              "pursue",
+              "monitor",
+              "re_angle",
+              "reject",
+              "insufficient_evidence"
+            ]
+          },
+          "evidence_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "demand_analysis": {
+            "type": "string"
+          },
+          "freshness_analysis": {
+            "type": "string"
+          },
+          "competition_analysis": {
+            "type": "string"
+          },
+          "channel_fit_analysis": {
+            "type": "string"
+          },
+          "narrative_opportunity": {
+            "type": "string"
+          },
+          "counter_signals": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "risks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "next_actions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scores": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "demand",
+              "freshness",
+              "differentiation",
+              "audience_fit",
+              "narrative_potential",
+              "production_feasibility"
+            ],
+            "properties": {
+              "demand": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "rationale",
+                  "evidence_ids"
+                ],
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "rationale": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "evidence_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "freshness": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "rationale",
+                  "evidence_ids"
+                ],
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "rationale": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "evidence_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "differentiation": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "rationale",
+                  "evidence_ids"
+                ],
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "rationale": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "evidence_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "audience_fit": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "rationale",
+                  "evidence_ids"
+                ],
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "rationale": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "evidence_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "narrative_potential": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "rationale",
+                  "evidence_ids"
+                ],
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "rationale": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "evidence_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "production_feasibility": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value",
+                  "rationale",
+                  "evidence_ids"
+                ],
+                "properties": {
+                  "value": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "rationale": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "evidence_ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "recommendation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate_id",
+        "decision",
+        "rationale"
+      ],
+      "properties": {
+        "candidate_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "decision": {
+          "enum": [
+            "pursue",
+            "monitor",
+            "re_angle",
+            "reject",
+            "insufficient_evidence"
+          ]
+        },
+        "rationale": {
+          "type": "string"
+        }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}
