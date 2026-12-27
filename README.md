@@ -96,3 +96,8 @@ A deterministic QC stage validates the MP4, audio stream, script fingerprint, di
 ## Thumbnail and Publishing Packaging
 
 After QC, the packaging agent creates title options, platform-specific metadata, thumbnail briefs, a publishing package, and a frame-based thumbnail. Configure the target platforms first. See [Thumbnail and Publishing Packaging](docs/THUMBNAIL_AND_PUBLISHING_PACKAGING.md).
+
+
+## Exact Release Approval
+
+The final release candidate hashes the rendered video, captions, thumbnail, and publishing package. The fingerprint is then reviewed and approved by a human before publishing. See [Exact Release Candidate Preparation](docs/EXACT_RELEASE_CANDIDATE.md).
