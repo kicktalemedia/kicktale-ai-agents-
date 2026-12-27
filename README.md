@@ -35,7 +35,7 @@ A provider-neutral Python workflow state engine is available in src/production_o
 
 Run locally:
 
-    python -m pip install -e .
+    python -m pip install -e ".[dev]"
     python -m unittest discover -s tests -v
 
 The JSON file store is for single-process development only. It is not a production multi-worker database.
