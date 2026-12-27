@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/contracts/schemas/artifact.schema.json",
+  "title": "Production Artifact",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["artifact_id", "content_id", "artifact_type", "version", "status", "created_at", "producer", "media_type"],
+  "properties": {
+    "artifact_id": {"type": "string", "minLength": 1},
+    "content_id": {"type": "string", "minLength": 1},
+    "artifact_type": {"type": "string", "enum": ["topic_brief", "opportunity_report", "research_dossier", "source_register", "claim_ledger", "fact_check_report", "story_brief", "script", "visual_plan", "asset_manifest", "voiceover", "edit_project", "captions", "rendered_video", "qc_report", "publishing_package", "approval_record", "performance_report"]},
+    "version": {"type": "integer", "minimum": 1},
+    "status": {"type": "string", "enum": ["draft", "ready", "needs_revision", "blocked", "superseded"]},
+    "created_at": {"type": "string", "format": "date-time"},
+    "producer": {"type": "string", "minLength": 1},
+    "media_type": {"type": "string", "minLength": 1},
+    "uri": {"type": "string"},
+    "sha256": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
+    "size_bytes": {"type": "integer", "minimum": 0},
+    "language": {"type": "string"},
+    "depends_on": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "claim_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "source_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "rights_status": {"type": "string", "enum": ["not_applicable", "verified", "permission_required", "unknown", "restricted"]},
+    "notes": {"type": "string"}
+  }
+}
