@@ -14,6 +14,7 @@ from production_orchestrator.story_editor import StoryEditorAgent
 from production_orchestrator.scriptwriting import ScriptwritingAgent
 from production_orchestrator.visual_planning import VisualPlanningAgent
 from production_orchestrator.voiceover import VoiceoverAgent
+from production_orchestrator.video_editing import FFmpegVideoEditor
 
 
 class EarlyPipelineRunner:
@@ -21,7 +22,7 @@ class EarlyPipelineRunner:
 
     def __init__(self, orchestrator: Orchestrator, runtime: AgentRuntime, *,
                  topic_agent=None, trend_agent=None, research_agent=None,
-                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None, voiceover_provider=None):
+                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None, voiceover_provider=None, video_editor=None):
         self.orchestrator = orchestrator
         self.topic = topic_agent or TopicDiscoveryAgent(runtime)
         self.trend = trend_agent or TrendOpportunityAgent(runtime)
@@ -32,6 +33,7 @@ class EarlyPipelineRunner:
         self.scriptwriter = scriptwriter or ScriptwritingAgent(runtime)
         self.visual_planner = visual_planner or VisualPlanningAgent(runtime)
         self.voiceover = VoiceoverAgent(voiceover_provider) if voiceover_provider is not None else None
+        self.video_editor = video_editor or FFmpegVideoEditor()
 
     def run(self, job_id: str, *, trend_evidence=None, competitor_evidence=None,
             audience_feedback=None, source_provider=None,
@@ -242,6 +244,41 @@ class EarlyPipelineRunner:
         except (AgentRuntimeError, WorkflowError, OSError, ValueError, RuntimeError) as exc:
             current = self.orchestrator.get_job(job_id)["current_stage"]
             if current == "VOICEOVER":
+                self._finish(job_id, current, {"status": "failed",
+                    "summary": f"{type(exc).__name__}: {exc}"}, outputs)
+            return {"job_id": job_id, "status": "failed", "stopped_at": current,
+                "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
+
+
+    def run_video_editing(self, job_id: str, *, asset_paths, output_dir="artifacts/video",
+                          approved_asset_ids=None, width=None, height=None):
+        """Render the video only from the approved script, validated voiceover, and resolved assets."""
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] != "VIDEO_EDIT":
+            raise WorkflowError(f"Video Editing requires VIDEO_EDIT after voiceover; current stage is {job['current_stage']}.")
+        outputs = job.get("pipeline_outputs", {})
+        script = outputs.get("APPROVED_SCRIPT")
+        visual_result = outputs.get("VISUAL_PLAN", {})
+        visual_plan = visual_result.get("structured_output") if isinstance(visual_result, dict) else None
+        voiceover = outputs.get("VOICEOVER")
+        if not isinstance(script, dict) or not isinstance(visual_plan, dict) or not isinstance(voiceover, dict):
+            return self._stop(job_id, "VIDEO_EDIT", outputs,
+                "Approved script, completed visual plan, and voiceover manifest are required.")
+        try:
+            result = self.video_editor.render(
+                approved_script=script, visual_plan=visual_plan,
+                voiceover_manifest=voiceover, asset_paths=asset_paths,
+                output_dir=output_dir, approved_asset_ids=set(approved_asset_ids or set()),
+                width=width, height=height)
+            outputs["VIDEO_EDIT"] = result
+            self._finish(job_id, "VIDEO_EDIT", {"status": "ready",
+                "summary": "MP4 assembled and inspected; human QC is still required."}, outputs)
+            return {"job_id": job_id, "status": "ready",
+                "current_stage": self.orchestrator.get_job(job_id)["current_stage"],
+                "outputs": outputs}
+        except (AgentRuntimeError, WorkflowError, OSError, ValueError, RuntimeError) as exc:
+            current = self.orchestrator.get_job(job_id)["current_stage"]
+            if current == "VIDEO_EDIT":
                 self._finish(job_id, current, {"status": "failed",
                     "summary": f"{type(exc).__name__}: {exc}"}, outputs)
             return {"job_id": job_id, "status": "failed", "stopped_at": current,

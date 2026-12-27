@@ -1,0 +1,200 @@
+"""Local FFmpeg renderer for scene-level story videos."""
+from __future__ import annotations
+
+import json
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from production_orchestrator.voiceover import script_fingerprint
+
+
+class VideoEditingError(RuntimeError):
+    """Raised when the render inputs or FFmpeg output are invalid."""
+
+
+class FFmpegVideoEditor:
+    """Assembles approved visuals and per-scene narration into an MP4 master."""
+
+    IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+    VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".m4v"}
+
+    def __init__(self, *, ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe", timeout_seconds: int = 900):
+        self.ffmpeg = ffmpeg
+        self.ffprobe = ffprobe
+        self.timeout_seconds = timeout_seconds
+        if timeout_seconds < 1:
+            raise ValueError("timeout_seconds must be positive.")
+
+    def render(self, *, approved_script: dict[str, Any], visual_plan: dict[str, Any],
+               voiceover_manifest: dict[str, Any], asset_paths: dict[str, str | Path],
+               output_dir: str | Path, approved_asset_ids: set[str] | None = None,
+               width: int | None = None, height: int | None = None) -> dict[str, Any]:
+        if script_fingerprint(approved_script) != voiceover_manifest.get("script_sha256"):
+            raise VideoEditingError("Voiceover was not generated from this exact approved script.")
+        scenes = approved_script.get("scenes")
+        storyboard = visual_plan.get("storyboard")
+        manifest_assets = visual_plan.get("asset_manifest")
+        voice_scenes = voiceover_manifest.get("scene_audio")
+        if not all(isinstance(x, list) and x for x in (scenes, storyboard, manifest_assets, voice_scenes)):
+            raise VideoEditingError("Approved script, storyboard, asset manifest, and voiceover audio are required.")
+        if len(scenes) != len(storyboard) or len(scenes) != len(voice_scenes):
+            raise VideoEditingError("Script, storyboard, and voiceover must contain the same number of scenes.")
+        if not isinstance(asset_paths, dict):
+            raise VideoEditingError("asset_paths must map visual asset IDs to local files.")
+        approved_asset_ids = approved_asset_ids or set()
+        asset_by_id = {a.get("asset_id"): a for a in manifest_assets if isinstance(a, dict)}
+        voice_by_scene = {a.get("scene_id"): a for a in voice_scenes if isinstance(a, dict)}
+        if len(voice_by_scene) != len(voice_scenes):
+            raise VideoEditingError("Voiceover scene IDs must be unique.")
+        for index, scene in enumerate(scenes):
+            shot = storyboard[index]
+            if shot.get("scene_id") != scene.get("scene_id") or shot.get("narration") != scene.get("narration"):
+                raise VideoEditingError("Storyboard must preserve approved scene order and narration exactly.")
+            if scene.get("scene_id") not in voice_by_scene:
+                raise VideoEditingError(f"Voiceover missing for scene {scene.get('scene_id')}.")
+        resolved = []
+        for index, shot in enumerate(storyboard):
+            ids = shot.get("asset_ids")
+            if not isinstance(ids, list) or len(ids) != 1:
+                raise VideoEditingError("Each scene must currently reference exactly one resolved visual asset.")
+            asset_id = ids[0]
+            asset = asset_by_id.get(asset_id)
+            if not asset:
+                raise VideoEditingError(f"Visual asset {asset_id} is missing from the asset manifest.")
+            rights = asset.get("rights_status")
+            source_type = asset.get("source_type")
+            if rights in {"restricted", "permission_required"}:
+                raise VideoEditingError(f"Asset {asset_id} is not cleared for use.")
+            if source_type in {"archival", "licensed_stock", "user_supplied"} and rights != "verified":
+                raise VideoEditingError(f"External asset {asset_id} requires verified rights evidence.")
+            if source_type == "ai_generated" and asset_id not in approved_asset_ids:
+                raise VideoEditingError(f"AI-generated asset {asset_id} requires explicit human asset approval.")
+            if source_type not in {"archival", "licensed_stock", "user_supplied", "ai_generated", "original_graphic", "map", "chart", "typography"}:
+                raise VideoEditingError(f"Unsupported asset source type: {source_type}.")
+            local_path = Path(asset_paths.get(asset_id, "")).expanduser().resolve()
+            if not local_path.is_file():
+                raise VideoEditingError(f"Local file is missing for asset {asset_id}.")
+            ext = local_path.suffix.lower()
+            if ext not in self.IMAGE_EXTENSIONS | self.VIDEO_EXTENSIONS:
+                raise VideoEditingError(f"Unsupported visual file extension for asset {asset_id}.")
+            voice = voice_by_scene[shot["scene_id"]]
+            audio_path = Path(voice.get("audio_path", "")).expanduser().resolve()
+            if not audio_path.is_file():
+                raise VideoEditingError(f"Voiceover WAV is missing for scene {shot['scene_id']}.")
+            planned = float(shot.get("end_seconds", 0)) - float(shot.get("start_seconds", 0))
+            audio_duration = float(voice.get("duration_seconds", 0))
+            if planned <= 0 or audio_duration <= 0:
+                raise VideoEditingError(f"Invalid scene or audio duration for {shot['scene_id']}.")
+            resolved.append((shot, local_path, audio_path, max(planned, audio_duration), ext))
+
+        aspect = visual_plan.get("aspect_ratio", "9:16")
+        if width is None or height is None:
+            dimensions = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "4:5": (1080, 1350)}
+            width, height = dimensions.get(aspect, (1080, 1920))
+        if width < 2 or height < 2 or width % 2 or height % 2:
+            raise VideoEditingError("Output width and height must be positive even numbers.")
+
+        destination = Path(output_dir).expanduser().resolve()
+        destination.mkdir(parents=True, exist_ok=True)
+        output_video = destination / "rendered_video.mp4"
+        captions_path = destination / "captions.srt"
+        timeline = []
+        cursor = 0.0
+        for shot, _, _, duration, _ in resolved:
+            timeline.append((cursor, cursor + duration, shot.get("narration", "")))
+            cursor += duration
+        captions_path.write_text(self._srt(timeline), encoding="utf-8")
+
+        with tempfile.TemporaryDirectory(prefix="video-edit-", dir=str(destination)) as work:
+            work_dir = Path(work)
+            segment_paths = []
+            for index, (shot, visual, audio, duration, ext) in enumerate(resolved, start=1):
+                segment = work_dir / f"segment-{index:04d}.mp4"
+                if ext in self.IMAGE_EXTENSIONS:
+                    visual_input = ["-loop", "1", "-framerate", "30", "-i", str(visual)]
+                else:
+                    visual_input = ["-stream_loop", "-1", "-i", str(visual)]
+                video_filter = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1,fps=30,format=yuv420p"
+                command = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+                command.extend(visual_input)
+                command.extend(["-i", str(audio), "-t", f"{duration:.3f}", "-vf", video_filter,
+                    "-af", "apad", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                    "-movflags", "+faststart", str(segment)])
+                self._run(command, "FFmpeg failed to render a scene.")
+                if not segment.is_file() or segment.stat().st_size == 0:
+                    raise VideoEditingError(f"FFmpeg did not create scene segment {index}.")
+                segment_paths.append(segment)
+            concat_file = work_dir / "concat.txt"
+            concat_file.write_text("\n".join("file '" + str(p).replace("'", "'\\''") + "'" for p in segment_paths) + "\n", encoding="utf-8")
+            self._run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy",
+                "-movflags", "+faststart", str(output_video)], "FFmpeg failed to assemble the final video.")
+
+        if not output_video.is_file() or output_video.stat().st_size == 0:
+            raise VideoEditingError("Final MP4 was not created.")
+        probe = self._probe(output_video)
+        return {
+            "status": "ready",
+            "video_path": str(output_video),
+            "captions_path": str(captions_path),
+            "duration_seconds": probe["duration_seconds"],
+            "width": probe["width"],
+            "height": probe["height"],
+            "codec": probe["codec"],
+            "script_sha256": voiceover_manifest["script_sha256"],
+            "scene_count": len(scenes),
+            "audio_tracks": "Scene narration only; no music or sound effects mixed.",
+            "limitations": [
+                "Current renderer uses one visual asset per scene and hard cuts between scenes.",
+                "Captions are scene-level timing blocks, not word-level subtitles.",
+                "A human must review the full video for visual accuracy, pacing, audio quality, and rights before release."
+            ],
+        }
+
+    def _run(self, command: list[str], message: str) -> None:
+        try:
+            result = subprocess.run(command, capture_output=True, text=True,
+                timeout=self.timeout_seconds, check=False)
+        except subprocess.TimeoutExpired as exc:
+            raise VideoEditingError("FFmpeg operation timed out.") from exc
+        except OSError as exc:
+            raise VideoEditingError("FFmpeg could not be started. Install FFmpeg and ensure it is on PATH.") from exc
+        if result.returncode != 0:
+            raise VideoEditingError(message)
+
+    def _probe(self, path: Path) -> dict[str, Any]:
+        command = [self.ffprobe, "-v", "error", "-show_entries",
+            "format=duration:stream=codec_name,width,height", "-of", "json", str(path)]
+        try:
+            result = subprocess.run(command, capture_output=True, text=True,
+                timeout=min(self.timeout_seconds, 60), check=False)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise VideoEditingError("FFprobe could not inspect the rendered MP4.") from exc
+        if result.returncode != 0:
+            raise VideoEditingError("FFprobe could not validate the rendered MP4.")
+        try:
+            data = json.loads(result.stdout)
+            video = next(s for s in data["streams"] if s.get("width") and s.get("height"))
+            duration = float(data["format"]["duration"])
+        except (ValueError, KeyError, StopIteration, TypeError) as exc:
+            raise VideoEditingError("FFprobe returned incomplete video metadata.") from exc
+        if duration <= 0:
+            raise VideoEditingError("Rendered video has no positive duration.")
+        return {"duration_seconds": round(duration, 3), "width": video["width"],
+            "height": video["height"], "codec": video.get("codec_name", "unknown")}
+
+    @staticmethod
+    def _srt(timeline: list[tuple[float, float, str]]) -> str:
+        def stamp(value: float) -> str:
+            millis = round(value * 1000)
+            hours, millis = divmod(millis, 3_600_000)
+            minutes, millis = divmod(millis, 60_000)
+            seconds, millis = divmod(millis, 1000)
+            return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+        blocks = []
+        for index, (start, end, text) in enumerate(timeline, start=1):
+            blocks.append(f"{index}\n{stamp(start)} --> {stamp(end)}\n{text.strip()}\n")
+        return "\n".join(blocks) + ("\n" if blocks else "")
