@@ -49,7 +49,7 @@ class FakeProvider:
         self.context = None
 
     def generate(self, *, system_prompt, user_prompt):
-        self.context = json.loads(user_prompt)
+        self.context = json.loads(user_prompt.split("\n\n", 1)[1])
         return self.raw
 
 
@@ -81,7 +81,7 @@ class TopicDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.provider.context["context"]["recent_topics"], ["old idea"])
 
     def test_requires_channel_identity_inputs_before_provider_call(self):
-        with self.assertRaisesRegex(AgentRuntimeError, "niche, audience, language"):
+        with self.assertRaisesRegex(AgentRuntimeError, "configuration fields: audience, language"):
             self.agent.discover(self.handoff, {"niche": "science"})
         self.assertIsNone(self.provider.context)
 
