@@ -76,3 +76,8 @@ Support short vertical and longer videos. Language, audience, duration, platform
 
 ## Current status
 Implemented: provider-neutral runtime, Gemini/Groq/Anthropic adapters, research retrieval adapter, and first production agents through Visual Planning. API requests remain opt-in and require credentials. A free tier is limited and does not make image generation, TTS, video rendering or publishing universally free.
+
+
+## Local Voiceover Production
+
+The project can generate scene-level narration WAV files through an optional offline Piper installation. See [Local Voiceover Production](docs/LOCAL_VOICEOVER_PRODUCTION.md). No paid speech API is required; voice-model licenses must still be checked for the intended use.

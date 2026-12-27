@@ -13,6 +13,7 @@ from production_orchestrator.story_selection import StorySelectionAgent
 from production_orchestrator.story_editor import StoryEditorAgent
 from production_orchestrator.scriptwriting import ScriptwritingAgent
 from production_orchestrator.visual_planning import VisualPlanningAgent
+from production_orchestrator.voiceover import VoiceoverAgent
 
 
 class EarlyPipelineRunner:
@@ -20,7 +21,7 @@ class EarlyPipelineRunner:
 
     def __init__(self, orchestrator: Orchestrator, runtime: AgentRuntime, *,
                  topic_agent=None, trend_agent=None, research_agent=None,
-                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None):
+                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None, voiceover_provider=None):
         self.orchestrator = orchestrator
         self.topic = topic_agent or TopicDiscoveryAgent(runtime)
         self.trend = trend_agent or TrendOpportunityAgent(runtime)
@@ -30,6 +31,7 @@ class EarlyPipelineRunner:
         self.story_editor = story_editor or StoryEditorAgent(runtime)
         self.scriptwriter = scriptwriter or ScriptwritingAgent(runtime)
         self.visual_planner = visual_planner or VisualPlanningAgent(runtime)
+        self.voiceover = VoiceoverAgent(voiceover_provider) if voiceover_provider is not None else None
 
     def run(self, job_id: str, *, trend_evidence=None, competitor_evidence=None,
             audience_feedback=None, source_provider=None,
@@ -212,6 +214,38 @@ class EarlyPipelineRunner:
             if current == "VISUAL_PLAN":
                 self._finish(job_id,current,{"status":"failed","summary":f"{type(exc).__name__}: {exc}"},outputs)
             return {"job_id":job_id,"status":"failed","stopped_at":current,"error":f"{type(exc).__name__}: {exc}","outputs":outputs}
+
+
+    def run_voiceover(self, job_id: str, *, output_dir="artifacts/voiceover", voice_profile=None):
+        """Generate scene-level narration audio only from the script approved by a human."""
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] != "VOICEOVER":
+            raise WorkflowError(f"Voiceover requires VOICEOVER after visual planning; current stage is {job['current_stage']}.")
+        outputs = job.get("pipeline_outputs", {})
+        script = outputs.get("APPROVED_SCRIPT")
+        visual_plan = outputs.get("VISUAL_PLAN")
+        if self.voiceover is None:
+            return self._stop(job_id, "VOICEOVER", outputs,
+                "Configure a local TTS provider (Piper) and pass it to the pipeline runner.")
+        if not isinstance(script, dict) or not isinstance(visual_plan, dict):
+            return self._stop(job_id, "VOICEOVER", outputs,
+                "Human-approved script and completed visual plan are required.")
+        try:
+            result = self.voiceover.generate(
+                script, output_dir=output_dir, voice_profile=voice_profile or {})
+            outputs["VOICEOVER"] = result
+            self._finish(job_id, "VOICEOVER", {"status": "ready",
+                "summary": "Scene-level narration audio generated and checked against the approved script."}, outputs)
+            return {"job_id": job_id, "status": "ready",
+                "current_stage": self.orchestrator.get_job(job_id)["current_stage"],
+                "outputs": outputs}
+        except (AgentRuntimeError, WorkflowError, OSError, ValueError, RuntimeError) as exc:
+            current = self.orchestrator.get_job(job_id)["current_stage"]
+            if current == "VOICEOVER":
+                self._finish(job_id, current, {"status": "failed",
+                    "summary": f"{type(exc).__name__}: {exc}"}, outputs)
+            return {"job_id": job_id, "status": "failed", "stopped_at": current,
+                "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
 
     @staticmethod
     def _handoff(job, stage, instructions):
