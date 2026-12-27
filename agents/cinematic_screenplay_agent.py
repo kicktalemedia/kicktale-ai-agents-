@@ -117,9 +117,17 @@ def validate_screenplay(data, request):
         })
     if not clean_audio:
         raise ValueError("No usable narrator or character dialogue was returned.")
+    dialogue_speakers = {item["speaker_id"] for item in clean_audio if item["speaker_id"] != "NARRATOR"}
+    speaking_character_ids = {
+        item["character_id"] for item in clean_characters if item["speaking"]
+    }
+    if not dialogue_speakers.issubset(speaking_character_ids):
+        raise ValueError("A non-speaking character cannot be assigned a dialogue or voice segment.")
+    if not speaking_character_ids.issubset(dialogue_speakers):
+        raise ValueError("Every character marked as speaking must have at least one dialogue segment.")
     dialogue_count = sum(1 for item in clean_audio if item["speaker_id"] != "NARRATOR")
-    if len(clean_characters) > 1 and dialogue_count < 2:
-        raise ValueError("A multi-character screenplay must include at least two spoken character lines.")
+    if len(dialogue_speakers) > 1 and dialogue_count < 2:
+        raise ValueError("A multi-speaker screenplay must include at least two spoken character lines.")
 
     data["headline"] = request.headline
     data["language"] = "English"
