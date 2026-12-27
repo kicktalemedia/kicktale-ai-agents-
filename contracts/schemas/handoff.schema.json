@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/contracts/schemas/handoff.schema.json",
+  "title": "Agent Handoff",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["handoff_id", "job_id", "content_id", "from_agent", "to_agent", "stage", "created_at", "input_artifact_ids", "instructions", "status"],
+  "properties": {
+    "handoff_id": {"type": "string", "minLength": 1},
+    "job_id": {"type": "string", "minLength": 1},
+    "content_id": {"type": "string", "minLength": 1},
+    "from_agent": {"type": "string", "minLength": 1},
+    "to_agent": {"type": "string", "minLength": 1},
+    "stage": {"type": "string", "minLength": 1},
+    "created_at": {"type": "string", "format": "date-time"},
+    "input_artifact_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "instructions": {"type": "string", "minLength": 1},
+    "constraints": {"type": "array", "items": {"type": "string"}},
+    "required_output_types": {"type": "array", "items": {"type": "string"}},
+    "status": {"type": "string", "enum": ["queued", "running", "ready", "needs_revision", "blocked", "needs_input", "failed"]},
+    "output_artifact_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "unresolved_items": {"type": "array", "items": {"type": "string"}},
+    "error": {"type": "object", "properties": {"code": {"type": "string"}, "message": {"type": "string"}, "retryable": {"type": "boolean"}}, "additionalProperties": false}
+  }
+}
