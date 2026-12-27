@@ -79,8 +79,10 @@ class Orchestrator:
     """Coordinates job state; agent/provider adapters are deliberately separate."""
 
     def __init__(self, store: JsonJobStore, *, require_script_review: bool = True):
+        if require_script_review is not True:
+            raise WorkflowError("Human script review is mandatory and cannot be disabled.")
         self.store = store
-        self.require_script_review = require_script_review
+        self.require_script_review = True
 
     def create_job(
         self, job_id: str, content_id: str, channel_config: dict[str, Any] | None = None
@@ -109,6 +111,8 @@ class Orchestrator:
             "artifact_ids": [],
             "release_artifacts": [],
             "release_fingerprint": None,
+            "script_approval": None,
+            "script_review_history": [],
             "approval": None,
             "published_record": None,
             "events": [{"event": "job_created", "at": utc_now()}],
@@ -120,9 +124,7 @@ class Orchestrator:
         return self.store.load(job_id)
 
     def _next_stage(self, job: dict[str, Any]) -> str:
-        sequence = [stage for stage in STAGES if not (
-            stage == "SCRIPT_REVIEW" and not job.get("require_script_review", True)
-        )]
+        sequence = list(STAGES)
         index = sequence.index(job["current_stage"])
         return sequence[index + 1] if index + 1 < len(sequence) else "COMPLETED"
 
@@ -194,6 +196,68 @@ class Orchestrator:
         job["events"].append({"event": "stage_result", "stage": stage, "status": status, "at": now})
         self.store.save(job)
         return job
+
+    def approve_script(
+        self, job_id: str, *, fingerprint: str, reviewer: str,
+        approved: bool, comments: str = ""
+    ) -> dict[str, Any]:
+        """Approve or reject the exact script version before visual planning."""
+        job = self.store.load(job_id)
+        if job["current_stage"] != "SCRIPT_REVIEW":
+            raise WorkflowError("Job is not waiting for human script review.")
+        script_result = (job.get("pipeline_outputs") or {}).get("SCRIPT") or {}
+        script = script_result.get("structured_output") if isinstance(script_result, dict) else None
+        if not isinstance(script, dict):
+            raise WorkflowError("A validated script is required before human review.")
+        expected = _canonical_hash(script)
+        if not fingerprint or fingerprint != expected:
+            raise WorkflowError("Script fingerprint does not match the current script version.")
+        if not isinstance(reviewer, str) or not reviewer.strip():
+            raise WorkflowError("A reviewer identifier is required.")
+        if not isinstance(approved, bool):
+            raise WorkflowError("approved must be an explicit boolean decision.")
+        if not isinstance(comments, str):
+            raise WorkflowError("Review comments must be text.")
+
+        review = {
+            "review_id": f"script-review-{job_id}-{len(job.get('script_review_history', [])) + 1}",
+            "job_id": job_id,
+            "script_sha256": expected,
+            "approved": approved,
+            "reviewer": reviewer.strip(),
+            "comments": comments,
+            "reviewed_at": utc_now(),
+        }
+        job.setdefault("script_review_history", []).append(review)
+        job["script_approval"] = review
+        if approved:
+            job.setdefault("pipeline_outputs", {})["APPROVED_SCRIPT"] = script
+            job["current_stage"] = "VISUAL_PLAN"
+            job["status"] = "active"
+            event = "script_approved"
+        else:
+            job.setdefault("pipeline_outputs", {}).pop("APPROVED_SCRIPT", None)
+            job["current_stage"] = "SCRIPT"
+            job["status"] = "active"
+            event = "script_rejected"
+        job["events"].append({
+            "event": event, "at": utc_now(), "review_id": review["review_id"],
+            "script_sha256": expected,
+        })
+        job["updated_at"] = utc_now()
+        self.store.save(job)
+        return job
+
+    @staticmethod
+    def can_plan_visuals(job: dict[str, Any]) -> bool:
+        review = job.get("script_approval") or {}
+        script = (job.get("pipeline_outputs") or {}).get("APPROVED_SCRIPT")
+        return bool(
+            job.get("current_stage") == "VISUAL_PLAN"
+            and review.get("approved") is True
+            and isinstance(script, dict)
+            and review.get("script_sha256") == _canonical_hash(script)
+        )
 
     def set_release_candidate(
         self, job_id: str, artifacts: list[dict[str, str]]

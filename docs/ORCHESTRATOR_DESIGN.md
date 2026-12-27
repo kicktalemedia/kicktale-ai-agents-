@@ -11,6 +11,7 @@ The Orchestrator is the workflow control plane. It does not perform every creati
 - Track artifact versions, content hashes, claim IDs, and dependencies.
 - Stop on blocked/needs-input results; retry only retryable failures with bounded backoff.
 - Invalidate downstream artifacts and approval when an upstream dependency changes.
+- Require exact-version human script review before Visual Planning.
 - Require independent QC and exact-version human release approval.
 - Invoke publishing only after approval; verify platform response.
 - Invoke performance learning only after publication and when metrics are actually available.
@@ -18,7 +19,7 @@ The Orchestrator is the workflow control plane. It does not perform every creati
 ## Stage sequence
 DISCOVERY → OPPORTUNITY_ANALYSIS → RESEARCH → FACT_CHECK → STORY_SELECTION → STORY_EDIT → SCRIPT → SCRIPT_REVIEW → VISUAL_PLAN → VOICEOVER → VIDEO_EDIT → QC → PACKAGING → FINAL_HUMAN_APPROVAL → PUBLISH → PERFORMANCE_REVIEW → COMPLETED.
 
-SCRIPT_REVIEW may be skipped only when the channel configuration explicitly disables it. Other quality gates cannot be skipped by configuration in the MVP.
+SCRIPT_REVIEW is mandatory and cannot be disabled. It requires a dedicated human decision bound to the exact script SHA-256 fingerprint. Final release approval is a separate exact-bundle gate.
 
 ## State rules
 - Each stage has one active attempt at a time.
