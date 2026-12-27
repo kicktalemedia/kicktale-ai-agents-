@@ -15,6 +15,7 @@ from production_orchestrator.scriptwriting import ScriptwritingAgent
 from production_orchestrator.visual_planning import VisualPlanningAgent
 from production_orchestrator.voiceover import VoiceoverAgent
 from production_orchestrator.video_editing import FFmpegVideoEditor
+from production_orchestrator.quality_control import QualityControlAgent
 
 
 class EarlyPipelineRunner:
@@ -22,7 +23,7 @@ class EarlyPipelineRunner:
 
     def __init__(self, orchestrator: Orchestrator, runtime: AgentRuntime, *,
                  topic_agent=None, trend_agent=None, research_agent=None,
-                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None, voiceover_provider=None, video_editor=None):
+                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None, voiceover_provider=None, video_editor=None, quality_control=None):
         self.orchestrator = orchestrator
         self.topic = topic_agent or TopicDiscoveryAgent(runtime)
         self.trend = trend_agent or TrendOpportunityAgent(runtime)
@@ -34,6 +35,7 @@ class EarlyPipelineRunner:
         self.visual_planner = visual_planner or VisualPlanningAgent(runtime)
         self.voiceover = VoiceoverAgent(voiceover_provider) if voiceover_provider is not None else None
         self.video_editor = video_editor or FFmpegVideoEditor()
+        self.quality_control = quality_control or QualityControlAgent()
 
     def run(self, job_id: str, *, trend_evidence=None, competitor_evidence=None,
             audience_feedback=None, source_provider=None,
@@ -279,6 +281,40 @@ class EarlyPipelineRunner:
         except (AgentRuntimeError, WorkflowError, OSError, ValueError, RuntimeError) as exc:
             current = self.orchestrator.get_job(job_id)["current_stage"]
             if current == "VIDEO_EDIT":
+                self._finish(job_id, current, {"status": "failed",
+                    "summary": f"{type(exc).__name__}: {exc}"}, outputs)
+            return {"job_id": job_id, "status": "failed", "stopped_at": current,
+                "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
+
+
+    def run_quality_control(self, job_id: str, *, output_dir="artifacts/qc"):
+        """Run deterministic media checks; a human still approves editorial quality."""
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] != "QC":
+            raise WorkflowError(f"Quality Control requires QC after video editing; current stage is {job['current_stage']}.")
+        outputs = job.get("pipeline_outputs", {})
+        script = outputs.get("APPROVED_SCRIPT")
+        visual_result = outputs.get("VISUAL_PLAN", {})
+        visual_plan = visual_result.get("structured_output") if isinstance(visual_result, dict) else None
+        video_edit = outputs.get("VIDEO_EDIT")
+        if not isinstance(script, dict) or not isinstance(visual_plan, dict) or not isinstance(video_edit, dict):
+            return self._stop(job_id, "QC", outputs,
+                "Approved script, visual plan, and rendered video are required for QC.")
+        try:
+            report = self.quality_control.inspect(
+                approved_script=script, visual_plan=visual_plan,
+                video_edit=video_edit, output_dir=output_dir)
+            outputs["QC"] = report
+            status = "ready" if report["status"] == "ready" else "blocked"
+            self._finish(job_id, "QC", {"status": status,
+                "summary": "Technical checks passed; human review remains mandatory." if status == "ready"
+                else "Technical quality checks failed: " + ", ".join(report["failed_checks"])}, outputs)
+            return {"job_id": job_id, "status": status,
+                "current_stage": self.orchestrator.get_job(job_id)["current_stage"],
+                "outputs": outputs}
+        except (AgentRuntimeError, WorkflowError, OSError, ValueError, RuntimeError) as exc:
+            current = self.orchestrator.get_job(job_id)["current_stage"]
+            if current == "QC":
                 self._finish(job_id, current, {"status": "failed",
                     "summary": f"{type(exc).__name__}: {exc}"}, outputs)
             return {"job_id": job_id, "status": "failed", "stopped_at": current,

@@ -86,3 +86,8 @@ The project can generate scene-level narration WAV files through an optional off
 ## Local FFmpeg Video Editing
 
 The optional local FFmpeg renderer assembles scene visuals and approved narration into an MP4 master. See [Local FFmpeg Video Editing](docs/LOCAL_FFMPEG_VIDEO_EDITING.md). Asset sourcing, rights approval, and human QC remain required.
+
+
+## Technical Quality Control
+
+A deterministic QC stage validates the MP4, audio stream, script fingerprint, dimensions, and scene captions. Passing automated checks never replaces human review. See [Technical Quality Control](docs/TECHNICAL_QUALITY_CONTROL.md).
