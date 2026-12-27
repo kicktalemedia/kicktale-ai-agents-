@@ -88,6 +88,8 @@ class TrendOpportunityAgent:
         if not isinstance(assessments, list) or len(assessments) != len(candidate_ids):
             raise AgentRuntimeError("There must be exactly one assessment per candidate.")
         supplied = {item["signal_id"] for group in evidence.values() for item in group}
+        demand_signals = {item["signal_id"] for key in ("trend_evidence", "audience_feedback") for item in evidence[key]}
+        freshness_signals = {item["signal_id"] for item in evidence["trend_evidence"]}
         seen = set()
         for item in assessments:
             if not isinstance(item, dict):
