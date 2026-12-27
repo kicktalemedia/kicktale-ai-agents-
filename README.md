@@ -91,3 +91,8 @@ The optional local FFmpeg renderer assembles scene visuals and approved narratio
 ## Technical Quality Control
 
 A deterministic QC stage validates the MP4, audio stream, script fingerprint, dimensions, and scene captions. Passing automated checks never replaces human review. See [Technical Quality Control](docs/TECHNICAL_QUALITY_CONTROL.md).
+
+
+## Thumbnail and Publishing Packaging
+
+After QC, the packaging agent creates title options, platform-specific metadata, thumbnail briefs, a publishing package, and a frame-based thumbnail. Configure the target platforms first. See [Thumbnail and Publishing Packaging](docs/THUMBNAIL_AND_PUBLISHING_PACKAGING.md).

@@ -16,6 +16,8 @@ from production_orchestrator.visual_planning import VisualPlanningAgent
 from production_orchestrator.voiceover import VoiceoverAgent
 from production_orchestrator.video_editing import FFmpegVideoEditor
 from production_orchestrator.quality_control import QualityControlAgent
+from production_orchestrator.packaging import PackagingAgent
+from production_orchestrator.thumbnail import FFmpegThumbnailGenerator
 
 
 class EarlyPipelineRunner:
@@ -23,7 +25,7 @@ class EarlyPipelineRunner:
 
     def __init__(self, orchestrator: Orchestrator, runtime: AgentRuntime, *,
                  topic_agent=None, trend_agent=None, research_agent=None,
-                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None, voiceover_provider=None, video_editor=None, quality_control=None):
+                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None, voiceover_provider=None, video_editor=None, quality_control=None, packaging_agent=None, thumbnail_generator=None):
         self.orchestrator = orchestrator
         self.topic = topic_agent or TopicDiscoveryAgent(runtime)
         self.trend = trend_agent or TrendOpportunityAgent(runtime)
@@ -36,6 +38,8 @@ class EarlyPipelineRunner:
         self.voiceover = VoiceoverAgent(voiceover_provider) if voiceover_provider is not None else None
         self.video_editor = video_editor or FFmpegVideoEditor()
         self.quality_control = quality_control or QualityControlAgent()
+        self.packaging_agent = packaging_agent or PackagingAgent(runtime)
+        self.thumbnail_generator = thumbnail_generator or FFmpegThumbnailGenerator()
 
     def run(self, job_id: str, *, trend_evidence=None, competitor_evidence=None,
             audience_feedback=None, source_provider=None,
@@ -315,6 +319,63 @@ class EarlyPipelineRunner:
         except (AgentRuntimeError, WorkflowError, OSError, ValueError, RuntimeError) as exc:
             current = self.orchestrator.get_job(job_id)["current_stage"]
             if current == "QC":
+                self._finish(job_id, current, {"status": "failed",
+                    "summary": f"{type(exc).__name__}: {exc}"}, outputs)
+            return {"job_id": job_id, "status": "failed", "stopped_at": current,
+                "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
+
+
+    def run_packaging(self, job_id: str, *, platforms=None, output_dir="artifacts/packaging",
+                      thumbnail_font_path=None):
+        """Create publishing metadata and a frame-based thumbnail after technical QC."""
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] != "PACKAGING":
+            raise WorkflowError(f"Packaging requires PACKAGING after QC; current stage is {job['current_stage']}.")
+        outputs = job.get("pipeline_outputs", {})
+        channel = job.get("channel_config") or {}
+        targets = platforms or channel.get("platforms")
+        if not isinstance(targets, list) or not targets:
+            return self._stop(job_id, "PACKAGING", outputs,
+                "Set channel_config.platforms or pass a target platforms list before packaging.")
+        script = outputs.get("APPROVED_SCRIPT")
+        visual_result = outputs.get("VISUAL_PLAN", {})
+        visual_plan = visual_result.get("structured_output") if isinstance(visual_result, dict) else None
+        video_edit = outputs.get("VIDEO_EDIT")
+        qc_report = outputs.get("QC")
+        if not all(isinstance(x, dict) for x in (script, visual_plan, video_edit, qc_report)):
+            return self._stop(job_id, "PACKAGING", outputs,
+                "Approved script, visual plan, rendered video, and QC report are required.")
+        try:
+            result = self.packaging_agent.package(
+                self._handoff(job, "PACKAGING", "Create accurate titles, platform metadata, and thumbnail briefs."),
+                approved_script=script, visual_plan=visual_plan, video_edit=video_edit,
+                qc_report=qc_report, channel_config=channel, platforms=targets,
+                output_dir=output_dir)
+            if result.get("status") != "ready":
+                outputs["PACKAGING"] = result
+                self._finish(job_id, "PACKAGING", result, outputs)
+                return self._report(job_id, "PACKAGING", result)
+            data = result["structured_output"]
+            brief = data["thumbnail_briefs"][0]
+            width = int(video_edit.get("width", 1080))
+            height = int(video_edit.get("height", 1920))
+            timestamp = min(max(float(video_edit.get("duration_seconds", 1)) / 2, 0), max(float(video_edit.get("duration_seconds", 1)) - 0.1, 0))
+            thumbnail_path = self.thumbnail_generator.generate(
+                video_path=video_edit["video_path"],
+                output_path=Path(output_dir) / "thumbnail.jpg",
+                timestamp_seconds=timestamp, width=width, height=height,
+                text_overlay=brief.get("text_overlay", ""),
+                font_path=thumbnail_font_path)
+            result["thumbnail_path"] = thumbnail_path
+            outputs["PACKAGING"] = result
+            self._finish(job_id, "PACKAGING", {"status": "ready",
+                "summary": "Publishing package and thumbnail created; awaiting final human release approval."}, outputs)
+            return {"job_id": job_id, "status": "ready",
+                "current_stage": self.orchestrator.get_job(job_id)["current_stage"],
+                "outputs": outputs}
+        except (AgentRuntimeError, WorkflowError, OSError, ValueError, RuntimeError) as exc:
+            current = self.orchestrator.get_job(job_id)["current_stage"]
+            if current == "PACKAGING":
                 self._finish(job_id, current, {"status": "failed",
                     "summary": f"{type(exc).__name__}: {exc}"}, outputs)
             return {"job_id": job_id, "status": "failed", "stopped_at": current,
