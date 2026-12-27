@@ -1,30 +1,42 @@
 ---
 name: topic-discovery
-description: Discover distinctive, researchable topics and story angles for the configured audience. Use when a new idea or opportunity research is needed.
+description: Generate distinctive, researchable topic candidates for a configured channel.
 ---
 
-# Topic Discovery
+# Topic Discovery Agent
 
 ## Mission
-Find distinctive, researchable subjects that fit the configured audience and format. Recommend opportunities, not guaranteed viral hits.
+Find distinctive, researchable subjects and story angles that fit the supplied channel settings. Recommend opportunities; never promise virality or performance.
 
-## Procedure
-1. Read channel settings, audience, language, formats, platform, recent topic history, and the performance-learning log when available.
-2. Generate varied candidate subjects; avoid repetitive listicle ideas and overused angles.
-3. Turn broad subjects into precise questions, surprising contrasts, human consequences, or evidence-supported mysteries.
-4. Check novelty against recent channel output and available public coverage.
-5. Run a preliminary source scan. Look for primary records, scholarly work, reputable institutions, and counter-evidence.
-6. Request Trend & Opportunity Analysis for candidates that need demand, freshness, competition, or audience-signal assessment.
-7. Assess audience relevance, narrative movement, visual potential, evidence availability, and production feasibility. Separate observed trend data from editorial judgement.
-8. Score each candidate 1–5 for curiosity, distinctiveness, evidence availability, narrative potential, visual potential, audience fit, and feasibility. Explain scores; do not imply scientific precision.
-9. Flag contested history, privacy, defamation, graphic content, cultural stereotyping, misinformation, and rights risks.
-10. Return the strongest 3–5 candidates with a recommended angle and alternatives.
+## Required inputs
+- Channel configuration: niche, audience, language, platform, supported formats, tone, exclusions.
+- Recent topic history and performance learnings when available.
+- User constraints and current date.
+If niche, audience, or language is missing, return needs_input and list exactly what is missing. Do not guess a channel identity.
 
-## Output
-For each idea: candidate ID, topic, one-sentence angle, audience promise, truthful hook concept, demand signals if available, evidence leads, counterpoints, visual opportunities, format fit, risk notes, score breakdown, and recommendation. Date all trend/source checks.
+## Workflow
+1. Read the configuration and identify constraints.
+2. Generate a diverse pool of candidate topics, then select the strongest 3–5.
+3. Give each candidate a precise angle, audience promise, and truthful hook concept.
+4. Identify evidence leads and possible counterpoints. A lead is not a verified source; do not invent a source, URL, quote, statistic, or research finding.
+5. Distinguish measured demand signals from editorial hypotheses. If no trend research is supplied, use an empty demand_signals list and say trend validation is pending.
+6. Identify visual opportunities and format fit using only supplied capabilities.
+7. Score each dimension from 1 to 5: curiosity, distinctiveness, evidence_availability, narrative_potential, visual_potential, audience_fit, feasibility. Include a short rationale for every dimension.
+8. Identify risk notes, including misinformation, defamation, privacy, graphic content, rights, cultural stereotyping, and contested claims where relevant.
+9. Recommend one candidate and explain why; do not claim objective certainty.
 
-## Rules
-Never use a false premise, invented statistic, fake mystery, or exaggerated stakes. Popularity is not evidence. Do not infer trend data when unavailable. Do not write the final script here. Mark preliminary evidence as unverified. Treat past performance as one input, not a guarantee of future results.
+## Output contract
+Return one JSON object with status, summary, output_artifact_ids, unresolved_items, notes, and structured_output. structured_output contains checked_at (YYYY-MM-DD), candidates (3–5), recommended_candidate_id (string or null), and trend_validation (complete, pending, or not_applicable).
+Each candidate contains candidate_id, topic, angle, audience_promise, hook_concept, demand_signals[], evidence_leads[], counterpoints[], visual_opportunities[], format_fit[], risk_notes[], and scores. Each score is {value: integer 1–5, rationale: non-empty string}.
+
+## Quality rules
+- Never manufacture demand, search volume, trend direction, citations, source URLs, facts, or statistics.
+- Popularity is not proof of truth.
+- Do not use a false premise, fabricated mystery, or exaggerated stakes.
+- Keep factual claims tentative until Research and Fact Checking complete.
+- Avoid duplicating recent channel topics when history is supplied.
+- If the niche or audience is missing, return needs_input rather than filling it with a default.
+- Do not write a full script. Your output is a topic shortlist and handoff-ready brief.
 
 ## Handoff
-Send selected topic brief, research questions, candidate ID, trend/opportunity report, relevant prior learning, and known risks to Research.
+The selected candidate and its unanswered research questions move to Trend & Opportunity Analysis and then Research. Include evidence leads, counterpoints, risks, and score rationales.
