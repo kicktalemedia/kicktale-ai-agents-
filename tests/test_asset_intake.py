@@ -1,0 +1,71 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from production_orchestrator.asset_intake import AssetIntakeError, AssetIntakeManager
+
+def plan(source_type="ai_generated", rights_status="unknown"):
+    asset = {"asset_id":"asset-1","asset_type":"image","scene_ids":["scene-1"],
+        "source_type":source_type,"rights_status":rights_status,"creator":"","attribution":"",
+        "restrictions":[],"claim_ids":[]}
+    if source_type == "ai_generated":
+        asset["generation_prompt"] = "A clearly illustrative cinematic reconstruction."
+    if source_type == "licensed_stock":
+        asset.update({"source_url":"https://stock.example/item/1",
+            "rights_evidence":"Commercial license receipt ref LIC-001"})
+    return {"storyboard":[{"scene_id":"scene-1","asset_ids":["asset-1"]}],
+        "asset_manifest":[asset]}
+
+class AssetIntakeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.root=Path(self.tmp.name)
+        self.file=self.root/"scene.png"
+        self.file.write_bytes(b"test image bytes")
+        self.manager=AssetIntakeManager()
+    def tearDown(self): self.tmp.cleanup()
+    def inspect(self, visual=None):
+        return self.manager.inspect(visual_plan=visual or plan(),
+            asset_paths={"asset-1":self.file}, output_dir=self.root/"intake")
+    def approval(self, manifest, **changes):
+        data={"sha256":manifest["assets"][0]["sha256"],"approved":True,
+            "reviewer":"channel-owner","rights_reviewed":True,
+            "rights_basis":"Reviewed the source and applicable usage terms."}
+        data.update(changes)
+        return {"asset-1":data}
+    def test_inspects_and_records_hash(self):
+        m=self.inspect()
+        self.assertEqual(m["status"],"awaiting_approval")
+        self.assertEqual(len(m["assets"][0]["sha256"]),64)
+        saved=json.loads(Path(m["manifest_path"]).read_text())
+        self.assertEqual(saved["assets"][0]["asset_id"],"asset-1")
+    def test_requires_hash_bound_human_approval(self):
+        m=self.inspect()
+        approved=self.manager.approve(m,approvals=self.approval(m))
+        self.assertEqual(approved["status"],"approved")
+        self.assertEqual(approved["approved_asset_ids"],["asset-1"])
+    def test_rejects_changed_asset_after_inspection(self):
+        m=self.inspect()
+        self.file.write_bytes(b"changed")
+        with self.assertRaises(AssetIntakeError):
+            self.manager.approve(m,approvals=self.approval(m))
+    def test_rejects_wrong_approval_hash(self):
+        m=self.inspect()
+        with self.assertRaises(AssetIntakeError):
+            self.manager.approve(m,approvals=self.approval(m,sha256="0"*64))
+    def test_requires_rights_review(self):
+        m=self.inspect()
+        with self.assertRaises(AssetIntakeError):
+            self.manager.approve(m,approvals=self.approval(m,rights_reviewed=False))
+    def test_rejects_external_asset_without_rights_evidence(self):
+        visual=plan("licensed_stock","verified")
+        visual["asset_manifest"][0].pop("rights_evidence")
+        with self.assertRaises(AssetIntakeError): self.inspect(visual)
+    def test_rejects_restricted_asset(self):
+        with self.assertRaises(AssetIntakeError): self.inspect(plan("ai_generated","restricted"))
+    def test_rejects_scene_mapping_mismatch(self):
+        visual=plan()
+        visual["asset_manifest"][0]["scene_ids"]=["different"]
+        with self.assertRaises(AssetIntakeError): self.inspect(visual)
+
+if __name__=="__main__": unittest.main()

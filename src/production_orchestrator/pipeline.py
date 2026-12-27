@@ -21,6 +21,7 @@ from production_orchestrator.quality_control import QualityControlAgent
 from production_orchestrator.packaging import PackagingAgent
 from production_orchestrator.thumbnail import FFmpegThumbnailGenerator
 from production_orchestrator.performance_learning import PerformanceLearningAgent
+from production_orchestrator.asset_intake import AssetIntakeManager, AssetIntakeError
 
 
 class EarlyPipelineRunner:
@@ -44,6 +45,7 @@ class EarlyPipelineRunner:
         self.packaging_agent = packaging_agent or PackagingAgent(runtime)
         self.thumbnail_generator = thumbnail_generator or FFmpegThumbnailGenerator()
         self.performance_learning = PerformanceLearningAgent(runtime)
+        self.asset_intake = AssetIntakeManager()
 
     def run(self, job_id: str, *, trend_evidence=None, competitor_evidence=None,
             audience_feedback=None, source_provider=None,
@@ -305,7 +307,29 @@ class EarlyPipelineRunner:
                 "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
 
 
-    def run_video_editing(self, job_id: str, *, asset_paths, output_dir="artifacts/video",
+    def inspect_visual_assets(self, job_id: str, *, asset_paths, output_dir="artifacts/assets"):
+        """Inspect local scene assets and produce exact hashes for human approval."""
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] != "VIDEO_EDIT":
+            raise WorkflowError(f"Asset intake requires VIDEO_EDIT; current stage is {job['current_stage']}.")
+        outputs = job.get("pipeline_outputs", {})
+        visual_result = outputs.get("VISUAL_PLAN", {})
+        visual_plan = visual_result.get("structured_output") if isinstance(visual_result, dict) else None
+        if not isinstance(visual_plan, dict):
+            raise WorkflowError("A completed visual plan is required before asset intake.")
+        try:
+            manifest = self.asset_intake.inspect(
+                visual_plan=visual_plan, asset_paths=asset_paths, output_dir=output_dir)
+            outputs["ASSET_INTAKE"] = manifest
+            job["pipeline_outputs"] = outputs
+            self.orchestrator.store.save(job)
+            return {"job_id": job_id, "status": manifest["status"],
+                    "awaiting_human_asset_approval": True,
+                    "assets": manifest["assets"], "manifest_path": manifest["manifest_path"]}
+        except AssetIntakeError as exc:
+            return {"job_id": job_id, "status": "needs_input", "error": str(exc)}
+
+    def run_video_editing(self, job_id: str, *, asset_paths=None, asset_approvals=None, output_dir="artifacts/video",
                           approved_asset_ids=None, width=None, height=None):
         """Render the video only from the approved script, validated voiceover, and resolved assets."""
         job = self.orchestrator.get_job(job_id)
@@ -320,10 +344,33 @@ class EarlyPipelineRunner:
             return self._stop(job_id, "VIDEO_EDIT", outputs,
                 "Approved script, completed visual plan, and voiceover manifest are required.")
         try:
+            intake = outputs.get("ASSET_INTAKE")
+            if not isinstance(intake, dict) or intake.get("status") != "awaiting_approval":
+                if asset_paths is None:
+                    return {"job_id": job_id, "status": "needs_input", "stopped_at": "VIDEO_EDIT",
+                            "summary": "Inspect visual assets first, then approve each exact file hash.",
+                            "current_stage": "VIDEO_EDIT"}
+                inspected = self.inspect_visual_assets(job_id, asset_paths=asset_paths)
+                return {"job_id": job_id, "status": inspected.get("status", "needs_input"),
+                        "stopped_at": "VIDEO_EDIT",
+                        "summary": "Asset inspection complete; human approval is required before rendering.",
+                        "current_stage": "VIDEO_EDIT", "asset_intake": inspected}
+            if approved_asset_ids:
+                raise AssetIntakeError("Bare approved_asset_ids are no longer accepted; provide hash-bound asset_approvals.")
+            if not isinstance(asset_approvals, dict):
+                return {"job_id": job_id, "status": "needs_input", "stopped_at": "VIDEO_EDIT",
+                        "summary": "Provide a human approval record for every inspected asset, including its exact SHA-256.",
+                        "current_stage": "VIDEO_EDIT", "assets": intake.get("assets", [])}
+            approved_intake = self.asset_intake.approve(intake, approvals=asset_approvals)
+            outputs["ASSET_INTAKE"] = approved_intake
+            asset_paths = approved_intake["asset_paths"]
+            approved_ids = set(approved_intake["approved_asset_ids"])
+            job["pipeline_outputs"] = outputs
+            self.orchestrator.store.save(job)
             result = self.video_editor.render(
                 approved_script=script, visual_plan=visual_plan,
                 voiceover_manifest=voiceover, asset_paths=asset_paths,
-                output_dir=output_dir, approved_asset_ids=set(approved_asset_ids or set()),
+                output_dir=output_dir, approved_asset_ids=approved_ids,
                 width=width, height=height)
             outputs["VIDEO_EDIT"] = result
             self._finish(job_id, "VIDEO_EDIT", {"status": "ready",

@@ -8,7 +8,10 @@ This renderer assembles the approved script, visual storyboard, scene-level WAV 
 - A completed visual plan.
 - A voiceover manifest generated from the exact approved script.
 - One local image or video file per storyboard scene.
-- Rights evidence for external stock/archival/user-supplied assets. AI-generated assets require explicit human approval before rendering.
+- A local file for every asset in the visual plan.
+- Exact-hash human approval for every asset before rendering.
+- Archival/licensed-stock assets require a real source URL, verified rights status, and rights evidence; user-supplied assets require a documented owner/permission basis.
+- AI-generated assets must include the original generation prompt and a human rights review; their rights are never auto-marked as verified.
 
 ## Usage
 
@@ -21,7 +24,14 @@ result = editor.render(
     visual_plan=visual_plan["structured_output"],
     voiceover_manifest=voiceover_manifest,
     asset_paths={"asset-001": "assets/scene-001.png"},
-    approved_asset_ids={"asset-001"},  # explicit approval for AI-generated assets
+)
+# Inspect first, then approve the exact SHA-256 returned for each asset.
+runner.inspect_visual_assets(job_id, asset_paths=asset_paths)
+runner.run_video_editing(job_id, asset_approvals={"asset-001": {
+    "sha256": "<exact SHA-256 from inspection>", "approved": True,
+    "reviewer": "channel-owner", "rights_reviewed": True,
+    "rights_basis": "Reviewed the asset source and applicable terms."
+}}
     output_dir="artifacts/video",
 )
 ```
