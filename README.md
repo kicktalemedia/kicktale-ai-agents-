@@ -24,8 +24,11 @@ The Orchestrator coordinates stages, tracks versions, enforces quality gates and
 - Orchestration: `skills/orchestrator/SKILL.md`
 
 ## Executable agents
-Topic Discovery, Trend & Opportunity, Research, Fact Checking and Story Selection have Python implementations with structured validation and tests. Trend and Research/Fact Checking currently evaluate supplied observations/evidence; live trend collection, web search and browser extraction are not yet connected.
+Topic Discovery, Trend & Opportunity, Research, Fact Checking and Story Selection have Python implementations with structured validation and tests. Research now supports optional Tavily source discovery; the search adapter is inactive unless an API key is configured and the research call is explicitly run. Search results are leads, not independent verification.
 - [Research agent](src/production_orchestrator/research.py)
+- [Live research and model setup](docs/LIVE_RESEARCH_AND_MODEL_RUNTIME.md)
+- [Tavily source discovery adapter](src/production_orchestrator/research_sources/tavily.py)
+- [Runtime provider factory](src/production_orchestrator/providers/factory.py)
 - [Fact Checking agent](src/production_orchestrator/fact_checking.py)
 - [Fact Checking design](docs/FACT_CHECKING_AGENT.md)
 - [Story Selection agent](src/production_orchestrator/story_selection.py)
@@ -56,4 +59,4 @@ Support short vertical and longer videos. Language, audience, duration, platform
 
 ## Current status
 Implemented: shared contracts, provider-neutral Orchestrator, agent runtime, optional Anthropic adapter, Topic Discovery, Trend & Opportunity, Research, Fact Checking and Story Selection.
-Not yet implemented: live research/search integrations, configured live model execution, TTS, media generation/rendering, analytics ingestion, production database/worker queue and publishing integrations. Credentials and spending require separate explicit authorization.
+Not yet implemented: automated final-page browser review, TTS, media generation/rendering, analytics ingestion, production database/worker queue and publishing integrations. Model and search API calls remain opt-in and require credentials; no API call or spending is initiated by installation or import.

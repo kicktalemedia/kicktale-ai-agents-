@@ -22,6 +22,7 @@ class ResearchAgent:
         research_brief: dict[str, Any],
         *,
         source_material: list[dict[str, Any]] | None = None,
+        retrieval_metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if not isinstance(research_brief, dict):
             raise AgentRuntimeError("research_brief must be an object.")
@@ -34,6 +35,7 @@ class ResearchAgent:
             "research_brief": research_brief,
             "source_material": sources,
             "research_mode": "supplied_sources_only" if sources else "no_sources_supplied",
+            "retrieval_metadata": retrieval_metadata or {"mode": "manual_or_preloaded_sources"},
         }
         result = self.runtime.run("research", handoff, context)
         if result["status"] in {"blocked", "needs_input", "failed"}:
@@ -44,6 +46,61 @@ class ResearchAgent:
         self._validate_dossier(structured, sources)
         result["structured_output"] = structured
         return result
+
+    def research_from_web(
+        self,
+        handoff: dict[str, Any],
+        research_brief: dict[str, Any],
+        *,
+        source_provider: Any,
+        max_results_per_query: int = 5,
+    ) -> dict[str, Any]:
+        """Discover source leads, then synthesize only returned source material.
+
+        Search results are leads, not proof. Every result is marked with
+        unassessed source independence and must pass the normal dossier checks.
+        """
+        if not isinstance(research_brief, dict):
+            raise AgentRuntimeError("research_brief must be an object.")
+        for field in ("research_question", "topic", "angle"):
+            if not isinstance(research_brief.get(field), str) or not research_brief[field].strip():
+                raise AgentRuntimeError(f"research_brief requires non-empty {field}.")
+        queries = research_brief.get("search_queries")
+        if queries is None:
+            queries = [research_brief["research_question"]]
+        if not isinstance(queries, list) or not queries or not all(isinstance(q, str) and q.strip() for q in queries):
+            raise AgentRuntimeError("search_queries must be a non-empty array of strings.")
+        if len(queries) > 5:
+            raise AgentRuntimeError("At most five search queries may be used per research run.")
+        if type(max_results_per_query) is not int or not 1 <= max_results_per_query <= 10:
+            raise AgentRuntimeError("max_results_per_query must be an integer from 1 to 10.")
+        discovered: list[dict[str, Any]] = []
+        seen_urls: set[str] = set()
+        for query in queries:
+            results = source_provider.search(query, max_results=max_results_per_query)
+            if not isinstance(results, list):
+                raise AgentRuntimeError("Research source provider must return a list of sources.")
+            for source in results:
+                if not isinstance(source, dict):
+                    raise AgentRuntimeError("Research source provider returned a non-object source.")
+                url = source.get("url")
+                if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+                    raise AgentRuntimeError("Research source provider returned a source without a valid URL.")
+                if url in seen_urls:
+                    continue
+                seen_urls.add(url)
+                discovered.append(source)
+        metadata = {
+            "mode": "live_search",
+            "provider": getattr(source_provider, "name", type(source_provider).__name__),
+            "queries": queries,
+            "result_count": len(discovered),
+            "retrieval_is_not_independent_verification": True,
+        }
+        return self.research(
+            handoff, research_brief, source_material=discovered,
+            retrieval_metadata=metadata,
+        )
 
     @staticmethod
     def _validate_sources(sources: list[dict[str, Any]]) -> None:
