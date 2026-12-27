@@ -345,7 +345,7 @@ class EarlyPipelineRunner:
                 "Approved script, completed visual plan, and voiceover manifest are required.")
         try:
             intake = outputs.get("ASSET_INTAKE")
-            if not isinstance(intake, dict) or intake.get("status") != "awaiting_approval":
+            if not isinstance(intake, dict) or intake.get("status") not in {"awaiting_approval", "approved"}:
                 if asset_paths is None:
                     return {"job_id": job_id, "status": "needs_input", "stopped_at": "VIDEO_EDIT",
                             "summary": "Inspect visual assets first, then approve each exact file hash.",
@@ -355,14 +355,21 @@ class EarlyPipelineRunner:
                         "stopped_at": "VIDEO_EDIT",
                         "summary": "Asset inspection complete; human approval is required before rendering.",
                         "current_stage": "VIDEO_EDIT", "asset_intake": inspected}
-            if approved_asset_ids:
+            if approved_asset_ids is not None:
                 raise AssetIntakeError("Bare approved_asset_ids are no longer accepted; provide hash-bound asset_approvals.")
-            if not isinstance(asset_approvals, dict):
-                return {"job_id": job_id, "status": "needs_input", "stopped_at": "VIDEO_EDIT",
-                        "summary": "Provide a human approval record for every inspected asset, including its exact SHA-256.",
-                        "current_stage": "VIDEO_EDIT", "assets": intake.get("assets", [])}
-            approved_intake = self.asset_intake.approve(intake, approvals=asset_approvals)
-            outputs["ASSET_INTAKE"] = approved_intake
+            if intake["status"] == "awaiting_approval":
+                if not isinstance(asset_approvals, dict):
+                    return {"job_id": job_id, "status": "needs_input", "stopped_at": "VIDEO_EDIT",
+                            "summary": "Provide a human approval record for every inspected asset, including its exact SHA-256.",
+                            "current_stage": "VIDEO_EDIT", "assets": intake.get("assets", [])}
+                approved_intake = self.asset_intake.approve(intake, approvals=asset_approvals)
+                outputs["ASSET_INTAKE"] = approved_intake
+                job["pipeline_outputs"] = outputs
+                self.orchestrator.store.save(job)
+            else:
+                if asset_approvals is not None:
+                    raise AssetIntakeError("Assets are already approved; inspect again before changing any approval.")
+                approved_intake = self.asset_intake.validate_approved(intake)
             asset_paths = approved_intake["asset_paths"]
             approved_ids = set(approved_intake["approved_asset_ids"])
             job["pipeline_outputs"] = outputs

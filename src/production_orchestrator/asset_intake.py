@@ -128,6 +128,31 @@ class AssetIntakeManager:
         manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
         return manifest
 
+    def validate_approved(self, manifest: dict[str, Any]) -> dict[str, Any]:
+        """Re-check every approved file before a render retry."""
+        if not isinstance(manifest, dict) or manifest.get("status") != "approved":
+            raise AssetIntakeError("The asset manifest has not been approved.")
+        assets = manifest.get("assets")
+        if not isinstance(assets, list) or not assets:
+            raise AssetIntakeError("The approved asset manifest is empty.")
+        expected_ids = set()
+        for asset in assets:
+            if not isinstance(asset, dict):
+                raise AssetIntakeError("Approved asset records must be objects.")
+            asset_id = asset.get("asset_id")
+            expected_ids.add(asset_id)
+            approval = asset.get("approval")
+            if not isinstance(approval, dict) or approval.get("approved") is not True:
+                raise AssetIntakeError(f"Asset {asset_id} has no valid human approval.")
+            if approval.get("sha256") != asset.get("sha256") or approval.get("rights_reviewed") is not True:
+                raise AssetIntakeError(f"Asset {asset_id} approval record is incomplete or stale.")
+            path = Path(asset.get("local_path", ""))
+            if not path.is_file() or _sha256(path) != asset.get("sha256"):
+                raise AssetIntakeError(f"Asset {asset_id} changed after approval; inspect and approve it again.")
+        if set(manifest.get("approved_asset_ids", [])) != expected_ids:
+            raise AssetIntakeError("Approved asset ID list does not match the approved asset records.")
+        return manifest
+
     def approve(self, manifest: dict[str, Any], *, approvals: dict[str, dict[str, Any]]) -> dict[str, Any]:
         if not isinstance(manifest, dict) or manifest.get("status") != "awaiting_approval":
             raise AssetIntakeError("Only an inspected manifest awaiting approval can be approved.")

@@ -5,9 +5,15 @@ from production_orchestrator.engine import JsonJobStore, Orchestrator, WorkflowE
 from production_orchestrator.pipeline import EarlyPipelineRunner
 
 class FakeEditor:
-    def __init__(self): self.call = None
+    def __init__(self, fail_first=False):
+        self.call = None
+        self.fail_first = fail_first
+        self.calls = 0
     def render(self, **kwargs):
         self.call = kwargs
+        self.calls += 1
+        if self.fail_first and self.calls == 1:
+            raise RuntimeError("simulated render failure")
         return {"status": "ready", "summary": "Rendered in test.", "video_path": "test.mp4"}
 
 class PipelineAssetIntakeTests(unittest.TestCase):
@@ -69,6 +75,21 @@ class PipelineAssetIntakeTests(unittest.TestCase):
         result = self.runner.run_video_editing("job_assets_01", asset_approvals=approvals)
         self.assertEqual(result["status"], "failed")
         self.assertIsNone(self.editor.call)
+
+
+    def test_approved_assets_can_be_retried_after_transient_render_failure(self):
+        self.editor.fail_first = True
+        self.runner.inspect_visual_assets("job_assets_01", asset_paths={"asset-1": self.asset})
+        manifest = self.orchestrator.get_job("job_assets_01")["pipeline_outputs"]["ASSET_INTAKE"]
+        approvals = {"asset-1": {
+            "sha256": manifest["assets"][0]["sha256"], "approved": True,
+            "reviewer": "owner", "rights_reviewed": True, "rights_basis": "Reviewed."}}
+        first = self.runner.run_video_editing("job_assets_01", asset_approvals=approvals)
+        self.assertEqual(first["status"], "failed")
+        self.assertEqual(self.orchestrator.get_job("job_assets_01")["pipeline_outputs"]["ASSET_INTAKE"]["status"], "approved")
+        second = self.runner.run_video_editing("job_assets_01")
+        self.assertEqual(second["status"], "ready")
+        self.assertEqual(self.editor.calls, 2)
 
     def test_asset_inspection_requires_video_edit_stage(self):
         job = self.orchestrator.get_job("job_assets_01")
