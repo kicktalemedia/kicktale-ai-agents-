@@ -29,7 +29,7 @@ The Orchestrator coordinates all stages, tracks versions, enforces quality gates
 
 Machine-readable JSON Schemas are in contracts/schemas/. They define jobs, artifacts, claims, sources, handoffs, and version-specific human approvals. See contracts/README.md and docs/AGENT_CONTRACTS.md.
 
-## Orchestrator MVP
+## AI provider evaluation\n\nSee [AI Provider Evaluation](docs/AI_PROVIDER_EVALUATION.md) for current API price references, model shortlist, task routing hypothesis, and a fair scriptwriting benchmark. No paid provider is activated by default.\n\n## Orchestrator MVP
 
 A provider-neutral Python workflow state engine is available in src/production_orchestrator/. It creates and stores local development job records, enforces stage order, computes a release fingerprint, and prevents publishing without exact-version human approval.
 
