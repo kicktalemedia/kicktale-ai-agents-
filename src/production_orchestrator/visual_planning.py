@@ -33,6 +33,12 @@ class VisualPlanningAgent:
             "reviewed_script": script, "selected_candidate": candidate, "channel_config": channel_config or {},
             "fact_checked_claim_ledger": [{"claim_id": cid, "exact_claim": claim_map[cid], "verdict": verdicts[cid]} for cid in sorted(allowed)],
             "visual_planning_rules": {
+                "narrator_first": True,
+                "one_consistent_narrator_voice_for_the_entire_story": True,
+                "visuals_illustrate_the_narration_not_replace_it": True,
+                "no_character_dialogue_or_separate_character_voice_by_default": True,
+                "do_not_create_character_casts_or_character_sheets_unless_explicitly_required_by_the_story": True,
+                "show_people_only_when_the_narration_or_story_requires_them": True,
                 "one_storyboard_scene_per_script_scene_in_same_order": True,
                 "preserve_script_narration_exactly": True,
                 "every_factual_visual_must_reference_script_claim_ids": True,

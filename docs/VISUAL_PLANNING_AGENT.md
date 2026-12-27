@@ -17,3 +17,7 @@ The selected research/fact-check candidate is persisted with pipeline outputs. A
 - Unknown rights, visual risks and unresolved asset needs remain explicit.
 
 After a successful plan the workflow advances to `VOICEOVER`; audio generation is not performed here.
+
+## Narrator-first visual direction
+
+KICKTALE uses one consistent narrator voice as the default storytelling voice for the entire Short. The storyboard and generated images illustrate the approved narration; they are not a dialogue-driven screenplay. Do not create character dialogue, separate character voices, cast lists or character sheets by default. Include people only when the story and narration require visible people. Other scenes may use places, objects, action, atmosphere, maps, charts, archival material or symbolic visuals. The number and presence of visual people are determined by the story, with no fixed character count or mandatory protagonist in every scene.

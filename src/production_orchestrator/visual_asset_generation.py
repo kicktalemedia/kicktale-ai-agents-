@@ -163,7 +163,7 @@ class VisualAssetGenerator:
             f"Visual style: {style}. Aspect ratio: {aspect}. "
             f"Storyboard scene IDs: {', '.join(scene_ids)}. "
             f"Asset description and direction: {prompt} "
-            "Maintain continuity with the supplied visual direction. Do not add captions, "
+            "This is a narrator-led story video: the single narrator carries the story; this image is silent visual illustration of the narration, not a dialogue scene. Do not invent character dialogue, speech bubbles, lip-sync direction, a cast list, or character reference sheets. Depict people only when required by the narration and visual concept; do not force a person into every scene. Maintain continuity with the supplied visual direction. Do not add captions, "
             "watermarks, logos, fake news labels, or legible text unless the prompt explicitly "
             "requires a specific in-scene text element. If depicting a real historical or public "
             "figure, make clear this is an AI-generated visual reconstruction, not authentic archival footage."

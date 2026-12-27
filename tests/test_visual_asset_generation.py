@@ -42,6 +42,8 @@ class VisualAssetGeneratorTests(unittest.TestCase):
             result = VisualAssetGenerator(provider).generate(visual_plan=plan(), output_dir=tmp)
             self.assertEqual(result["generated_count"], 2)
             self.assertEqual(len(provider.calls), 2)
+            self.assertTrue(all("single narrator" in call[0] for call in provider.calls))
+            self.assertTrue(all("Do not invent character dialogue" in call[0] for call in provider.calls))
             self.assertTrue(Path(result["asset_paths"]["asset-1"]).is_file())
             saved = json.loads(Path(result["manifest_path"]).read_text())
             self.assertEqual(saved["status"], "generated_awaiting_asset_intake_and_human_approval")
