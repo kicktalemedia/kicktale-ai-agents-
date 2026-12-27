@@ -1,5 +1,7 @@
 """Serial orchestration for the first five evidence-first agents."""
 from __future__ import annotations
+import hashlib
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -380,6 +382,48 @@ class EarlyPipelineRunner:
                     "summary": f"{type(exc).__name__}: {exc}"}, outputs)
             return {"job_id": job_id, "status": "failed", "stopped_at": current,
                 "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
+
+
+    def prepare_release_candidate(self, job_id: str):
+        """Hash the exact final video/package assets for the human approval gate."""
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] != "FINAL_HUMAN_APPROVAL":
+            raise WorkflowError("Release candidate can only be prepared at FINAL_HUMAN_APPROVAL.")
+        outputs = job.get("pipeline_outputs", {})
+        video = outputs.get("VIDEO_EDIT", {})
+        packaging = outputs.get("PACKAGING", {})
+        required = [
+            ("rendered_video", video.get("video_path")),
+            ("captions", video.get("captions_path")),
+            ("thumbnail", packaging.get("thumbnail_path")),
+            ("publishing_package", packaging.get("publishing_package_path")),
+        ]
+        artifacts = []
+        for artifact_type, raw_path in required:
+            if not isinstance(raw_path, str) or not raw_path.strip():
+                raise WorkflowError(f"Release candidate is missing the {artifact_type} file path.")
+            path = Path(raw_path).expanduser().resolve()
+            if not path.is_file() or path.stat().st_size == 0:
+                raise WorkflowError(f"Release candidate file is missing or empty: {artifact_type}.")
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+            sha = digest.hexdigest()
+            artifacts.append({
+                "artifact_id": f"{job_id}-{artifact_type}-{sha[:12]}",
+                "artifact_type": artifact_type,
+                "sha256": sha,
+            })
+        updated = self.orchestrator.set_release_candidate(job_id, artifacts)
+        return {
+            "job_id": job_id,
+            "status": updated["status"],
+            "current_stage": updated["current_stage"],
+            "release_fingerprint": updated["release_fingerprint"],
+            "release_artifacts": updated["release_artifacts"],
+            "awaiting_human_approval": updated["current_stage"] == "FINAL_HUMAN_APPROVAL",
+        }
 
     @staticmethod
     def _handoff(job, stage, instructions):
