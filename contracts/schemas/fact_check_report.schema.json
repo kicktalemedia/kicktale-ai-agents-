@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:kicktale:contracts:fact-check-report:v1",
+  "title": "Fact Check Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "audit_scope",
+    "claim_results",
+    "overall_summary",
+    "blockers",
+    "coverage_limitations"
+  ],
+  "properties": {
+    "audit_scope": {
+      "type": "object",
+      "required": [
+        "coverage"
+      ],
+      "properties": {
+        "coverage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "artifact_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "artifact_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "language": {
+          "type": "string"
+        },
+        "audited_layers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "claim_results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim_id",
+          "claim_text",
+          "verdict",
+          "confidence",
+          "rationale",
+          "supporting_source_ids",
+          "contradicting_source_ids",
+          "recommended_action",
+          "severity"
+        ],
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "claim_text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "verdict": {
+            "enum": [
+              "supported",
+              "qualified",
+              "disputed",
+              "unsupported",
+              "false",
+              "unverifiable",
+              "nonfactual",
+              "not_checked"
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low",
+              "not_assessed"
+            ]
+          },
+          "rationale": {
+            "type": "string",
+            "minLength": 1
+          },
+          "supporting_source_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "contradicting_source_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "recommended_action": {
+            "enum": [
+              "keep",
+              "qualify",
+              "attribute",
+              "remove",
+              "replace",
+              "escalate",
+              "pending"
+            ]
+          },
+          "severity": {
+            "enum": [
+              "critical",
+              "major",
+              "moderate",
+              "minor",
+              "informational"
+            ]
+          },
+          "safe_wording": {
+            "type": "string"
+          },
+          "last_audited_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "overall_summary": {
+      "type": "string",
+      "minLength": 1
+    },
+    "blockers": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "coverage_limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}
