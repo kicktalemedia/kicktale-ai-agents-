@@ -12,6 +12,7 @@ The Orchestrator coordinates stages, tracks versions, enforces quality gates and
 - Trend & Opportunity: `skills/trend-opportunity/SKILL.md`
 - Research: `skills/research/SKILL.md`
 - Fact Checking: `skills/fact-checking/SKILL.md`
+- Story Selection: `skills/story-selection/SKILL.md`
 - Story Editing and Scriptwriting: `skills/story-editor/SKILL.md`, `skills/story-scriptwriting/SKILL.md`
 - Visual Planning: `skills/visual-planning/SKILL.md`
 - Voiceover: `skills/voiceover/SKILL.md`
@@ -23,10 +24,12 @@ The Orchestrator coordinates stages, tracks versions, enforces quality gates and
 - Orchestration: `skills/orchestrator/SKILL.md`
 
 ## Executable agents
-Topic Discovery, Trend & Opportunity, Research and Fact Checking have Python implementations with structured validation and tests. Trend and Research/Fact Checking currently evaluate supplied observations/evidence; live trend collection, web search and browser extraction are not yet connected.
+Topic Discovery, Trend & Opportunity, Research, Fact Checking and Story Selection have Python implementations with structured validation and tests. Trend and Research/Fact Checking currently evaluate supplied observations/evidence; live trend collection, web search and browser extraction are not yet connected.
 - [Research agent](src/production_orchestrator/research.py)
 - [Fact Checking agent](src/production_orchestrator/fact_checking.py)
 - [Fact Checking design](docs/FACT_CHECKING_AGENT.md)
+- [Story Selection agent](src/production_orchestrator/story_selection.py)
+- [Story Selection design](docs/STORY_SELECTION_AGENT.md)
 
 ## Contracts and architecture
 JSON Schemas are in `contracts/schemas/`. The provider-neutral Orchestrator tracks stages, versions and release fingerprints and requires exact-version human approval before publishing. See `docs/ORCHESTRATOR_DESIGN.md`, `docs/AGENT_CONTRACTS.md`, and `docs/AI_PROVIDER_EVALUATION.md`.
@@ -52,5 +55,5 @@ The JSON job store is single-process development storage, not a production datab
 Support short vertical and longer videos. Language, audience, duration, platform and style are configured per channel. Quality outranks quantity.
 
 ## Current status
-Implemented: shared contracts, provider-neutral Orchestrator, agent runtime, optional Anthropic adapter, Topic Discovery, Trend & Opportunity, Research and Fact Checking.
+Implemented: shared contracts, provider-neutral Orchestrator, agent runtime, optional Anthropic adapter, Topic Discovery, Trend & Opportunity, Research, Fact Checking and Story Selection.
 Not yet implemented: live research/search integrations, configured live model execution, TTS, media generation/rendering, analytics ingestion, production database/worker queue and publishing integrations. Credentials and spending require separate explicit authorization.
