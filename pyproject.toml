@@ -9,6 +9,9 @@ description = "Provider-neutral workflow state engine for a research-first video
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+dev = ["jsonschema>=4.21"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
