@@ -1,8 +1,8 @@
 """Serial orchestration for the first five evidence-first agents."""
 from __future__ import annotations
-from typing import Any
 import hashlib
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from production_orchestrator.agent_runtime import AgentRuntime, AgentRuntimeError
