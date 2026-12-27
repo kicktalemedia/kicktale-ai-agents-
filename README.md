@@ -11,7 +11,7 @@ The Orchestrator coordinates all stages, tracks versions, enforces quality gates
 ## Dedicated agent skills
 
 - skills/topic-discovery/SKILL.md — generate distinctive, researchable story candidates.
-- skills/trend-opportunity/SKILL.md — evaluate audience demand, freshness, competition, and opportunity evidence.
+- skills/trend-opportunity/SKILL.md — evaluate audience demand, freshness, competition, and opportunity evidence using traceable observations.
 - skills/research/SKILL.md — collect primary/specialist sources, chronology, and research dossiers.
 - skills/fact-checking/SKILL.md — audit atomic claims and preserve source traceability.
 - skills/story-scriptwriting/SKILL.md — write evidence-faithful, engaging scripts.
@@ -36,6 +36,10 @@ See [AI Provider Evaluation](docs/AI_PROVIDER_EVALUATION.md) for API price refer
 ## First executable agent
 
 The Topic Discovery agent now has a structured output contract and runtime validation. It requires a channel niche, audience, and language; it does not invent trend data or source checks. See [Topic Discovery skill](skills/topic-discovery/SKILL.md), [agent implementation](src/production_orchestrator/topic_discovery.py), and [output schema](contracts/schemas/topic_discovery.schema.json).
+
+## First two executable agents
+
+Topic Discovery and Trend & Opportunity Analysis have Python implementations with structured output validation and automated tests. Trend analysis only evaluates evidence passed into it; live search connectors and automated collection are not yet connected. See [Trend & Opportunity agent](src/production_orchestrator/trend_opportunity.py), [skill](skills/trend-opportunity/SKILL.md), and [output schema](contracts/schemas/trend_opportunity.schema.json).
 
 ## Orchestrator MVP
 
@@ -66,6 +70,6 @@ Support short vertical and longer videos; do not assume Shorts-only. Language, a
 
 ## Current implementation status
 
-Implemented: project/agent specifications, shared contract schemas, and a provider-neutral orchestration state engine with unit tests.
+Implemented: project/agent specifications, shared contract schemas, provider-neutral orchestration state engine, Topic Discovery agent, and evidence-grounded Trend & Opportunity agent with unit tests.
 
 Not yet implemented: live LLM agent adapters, research/search integrations, TTS provider integration, media generation/rendering pipeline, analytics ingestion, production database/worker queue, and live publishing. These require separate implementation, credentials, tests, and explicit authorization.
