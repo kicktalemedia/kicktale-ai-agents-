@@ -24,23 +24,27 @@ The Orchestrator coordinates stages, tracks versions, enforces quality gates and
 - Orchestration: `skills/orchestrator/SKILL.md`
 
 ## Executable agents
-Topic Discovery, Trend & Opportunity, Research, Fact Checking, Story Selection, Story Editing, Scriptwriting and Visual Planning have Python implementations with structured validation and tests. The pipeline stops at SCRIPT_REVIEW for human approval; visual planning runs only after that gate. Research now supports optional Tavily source discovery; the search adapter is inactive unless an API key is configured and the research call is explicitly run. Search results are leads, not independent verification.
+Topic Discovery, Trend & Opportunity, Research, Fact Checking, Story Selection, Story Editing, Scriptwriting and Visual Planning have Python implementations with structured validation and tests. The pipeline stops at SCRIPT_REVIEW for human approval; visual planning runs only after that gate. Research supports optional Tavily source discovery; search results are leads, not independent verification.
 - [Research agent](src/production_orchestrator/research.py)
-- [Live research and model setup](docs/LIVE_RESEARCH_AND_MODEL_RUNTIME.md)
 - [Tavily source discovery adapter](src/production_orchestrator/research_sources/tavily.py)
-- [Runtime provider factory](src/production_orchestrator/providers/factory.py)
+- [Provider factory](src/production_orchestrator/providers/factory.py)
 - [Fact Checking agent](src/production_orchestrator/fact_checking.py)
-- [Fact Checking design](docs/FACT_CHECKING_AGENT.md)
 - [Story Selection agent](src/production_orchestrator/story_selection.py)
-- [Story Selection design](docs/STORY_SELECTION_AGENT.md)
+
+## AI provider setup
+The runtime defaults to Gemini (free tier available for selected models and eligible accounts). Groq is an optional free-tier alternative; Anthropic remains optional. Free quotas are limited and change, so check current terms. The system never silently switches providers and never makes a request during import or setup.
+- [Free-tier provider setup and limits](docs/FREE_AI_PROVIDER_STACK.md)
+- [Gemini adapter](src/production_orchestrator/providers/gemini.py)
+- [Groq adapter](src/production_orchestrator/providers/groq.py)
+- [Anthropic adapter](src/production_orchestrator/providers/anthropic.py)
 
 ## Orchestrated execution
-- [Early pipeline runner](src/production_orchestrator/pipeline.py) connects the first seven agents and exposes a separate post-review Visual Planning step.
-- [Pipeline architecture and setup](docs/ORCHESTRATED_AGENT_PIPELINE.md)
+- [Pipeline runner](src/production_orchestrator/pipeline.py)
+- [Pipeline architecture](docs/ORCHESTRATED_AGENT_PIPELINE.md)
 
 ## Visual Planning
 - [Visual Planning agent](src/production_orchestrator/visual_planning.py)
-- [Visual Planning design and reviewed-script gate](docs/VISUAL_PLANNING_AGENT.md)
+- [Visual Planning design](docs/VISUAL_PLANNING_AGENT.md)
 
 ## Story Editing and Scriptwriting
 - [Story Editor agent](src/production_orchestrator/story_editor.py)
@@ -48,7 +52,7 @@ Topic Discovery, Trend & Opportunity, Research, Fact Checking, Story Selection, 
 - [Agent design and quality gates](docs/STORY_EDITING_AND_SCRIPTWRITING.md)
 
 ## Contracts and architecture
-JSON Schemas are in `contracts/schemas/`. The provider-neutral Orchestrator tracks stages, versions and release fingerprints and requires exact-version human approval before publishing. See `docs/ORCHESTRATOR_DESIGN.md`, `docs/AGENT_CONTRACTS.md`, and `docs/AI_PROVIDER_EVALUATION.md`.
+JSON Schemas are in `contracts/schemas/`. The Orchestrator tracks versions and release fingerprints and requires exact-version human approval before publishing. See `docs/ORCHESTRATOR_DESIGN.md` and `docs/AGENT_CONTRACTS.md`.
 
 ## Development
 ```bash
@@ -71,5 +75,4 @@ The JSON job store is single-process development storage, not a production datab
 Support short vertical and longer videos. Language, audience, duration, platform and style are configured per channel. Quality outranks quantity.
 
 ## Current status
-Implemented: shared contracts, provider-neutral Orchestrator, agent runtime, optional Anthropic adapter, Topic Discovery, Trend & Opportunity, Research, Fact Checking and Story Selection.
-Not yet implemented: automated final-page browser review, TTS, media generation/rendering, analytics ingestion, production database/worker queue and publishing integrations. Model and search API calls remain opt-in and require credentials; no API call or spending is initiated by installation or import.
+Implemented: provider-neutral runtime, Gemini/Groq/Anthropic adapters, research retrieval adapter, and first production agents through Visual Planning. API requests remain opt-in and require credentials. A free tier is limited and does not make image generation, TTS, video rendering or publishing universally free.
