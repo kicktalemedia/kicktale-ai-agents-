@@ -79,27 +79,17 @@ Support short vertical and longer videos. Language, audience, duration, platform
 ## Current status
 Implemented: provider-neutral runtime, Gemini/Groq/Anthropic adapters, research retrieval adapter, and first production agents through Visual Planning. API requests remain opt-in and require credentials. A free tier is limited and does not make image generation, TTS, video rendering or publishing universally free.
 
-
-## Local Voiceover Production
-
-The project can generate scene-level narration WAV files through an optional offline Piper installation. See [Local Voiceover Production](docs/LOCAL_VOICEOVER_PRODUCTION.md). No paid speech API is required; voice-model licenses must still be checked for the intended use.
-
+## Voiceover providers
+Scene-level narration supports local Piper and optional ElevenLabs cloud TTS. Select explicitly with `VOICE_PROVIDER`; do not commit API keys. See [ElevenLabs setup](docs/ELEVENLABS_VOICEOVER_PROVIDER.md) and [voiceover production](docs/LOCAL_VOICEOVER_PRODUCTION.md).
 
 ## Local FFmpeg Video Editing
-
 The optional local FFmpeg renderer assembles scene visuals and approved narration into an MP4 master. See [Local FFmpeg Video Editing](docs/LOCAL_FFMPEG_VIDEO_EDITING.md). Asset sourcing remains a manual input, but exact file hashes, provenance, rights evidence, and per-asset human approval are validated before rendering.
 
-
 ## Technical Quality Control
-
 A deterministic QC stage validates the MP4, audio stream, script fingerprint, dimensions, and scene captions. Passing automated checks never replaces human review. See [Technical Quality Control](docs/TECHNICAL_QUALITY_CONTROL.md).
 
-
 ## Thumbnail and Publishing Packaging
-
 After QC, the packaging agent creates title options, platform-specific metadata, thumbnail briefs, a publishing package, and a frame-based thumbnail. Configure the target platforms first. See [Thumbnail and Publishing Packaging](docs/THUMBNAIL_AND_PUBLISHING_PACKAGING.md).
 
-
 ## Exact Release Approval
-
 The final release candidate hashes the rendered video, captions, thumbnail, and publishing package. The fingerprint is then reviewed and approved by a human before publishing. See [Exact Release Candidate Preparation](docs/EXACT_RELEASE_CANDIDATE.md).
