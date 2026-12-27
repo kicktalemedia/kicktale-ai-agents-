@@ -8,7 +8,7 @@
   "properties": {
     "artifact_id": {"type": "string", "minLength": 1},
     "content_id": {"type": "string", "minLength": 1},
-    "artifact_type": {"type": "string", "enum": ["topic_brief", "opportunity_report", "research_dossier", "source_register", "claim_ledger", "fact_check_report", "story_brief", "script", "visual_plan", "asset_manifest", "voiceover", "edit_project", "captions", "rendered_video", "qc_report", "publishing_package", "approval_record", "performance_report"]},
+    "artifact_type": {"type": "string", "enum": ["topic_brief", "opportunity_report", "research_dossier", "source_register", "claim_ledger", "fact_check_report", "story_brief", "script", "visual_plan", "asset_manifest", "voiceover", "edit_project", "captions", "thumbnail", "rendered_video", "qc_report", "publishing_package", "approval_record", "performance_report"]},
     "version": {"type": "integer", "minimum": 1},
     "status": {"type": "string", "enum": ["draft", "ready", "needs_revision", "blocked", "superseded"]},
     "created_at": {"type": "string", "format": "date-time"},
