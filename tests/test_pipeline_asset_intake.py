@@ -46,7 +46,7 @@ class PipelineAssetIntakeTests(unittest.TestCase):
 
     def test_inspection_pauses_until_exact_asset_approval(self):
         first = self.runner.run_video_editing("job_assets_01", asset_paths={"asset-1": self.asset})
-        self.assertEqual(first["status"], "needs_input")
+        self.assertEqual(first["status"], "awaiting_approval")
         self.assertEqual(self.orchestrator.get_job("job_assets_01")["current_stage"], "VIDEO_EDIT")
         self.assertIsNone(self.editor.call)
         manifest = self.orchestrator.get_job("job_assets_01")["pipeline_outputs"]["ASSET_INTAKE"]
