@@ -57,7 +57,7 @@ class TrendOpportunityTests(unittest.TestCase):
         self.assertEqual(out["structured_output"]["recommendation"]["decision"],"insufficient_evidence")
         self.assertEqual(self.provider.context["context"]["evidence"]["trend_evidence"],[])
     def test_requires_channel_config(self):
-        with self.assertRaisesRegex(AgentRuntimeError,"niche, audience, language"):
+        with self.assertRaisesRegex(AgentRuntimeError,"configuration fields: audience, language"):
             self.agent.analyze(self.handoff,{"niche":"tech"},self.candidates)
         self.assertIsNone(self.provider.context)
     def test_rejects_bad_timestamp(self):
