@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/contracts/schemas/claim.schema.json",
+  "title": "Factual Claim",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["claim_id", "text", "claim_type", "verdict", "confidence", "source_ids", "audit_status"],
+  "properties": {
+    "claim_id": {"type": "string", "pattern": "^CL-[A-Za-z0-9_-]+$"},
+    "text": {"type": "string", "minLength": 1},
+    "claim_type": {"type": "string", "enum": ["date", "identity", "quantity", "quote", "causation", "comparison", "location", "description", "interpretation", "visual_assertion", "other"]},
+    "scope": {"type": "string"},
+    "verdict": {"type": "string", "enum": ["supported", "qualified", "disputed", "unsupported", "false", "unverifiable", "nonfactual", "not_checked"]},
+    "confidence": {"type": "string", "enum": ["high", "medium", "low", "not_assessed"]},
+    "source_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "counter_evidence_source_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+    "artifact_locations": {"type": "array", "items": {"type": "object", "required": ["artifact_id", "locator"], "properties": {"artifact_id": {"type": "string"}, "locator": {"type": "string"}}, "additionalProperties": false}},
+    "audit_status": {"type": "string", "enum": ["not_started", "in_progress", "complete", "reopened"]},
+    "recommended_action": {"type": "string", "enum": ["keep", "qualify", "attribute", "remove", "replace", "escalate", "pending"]},
+    "rationale": {"type": "string"},
+    "last_audited_at": {"type": "string", "format": "date-time"}
+  }
+}
