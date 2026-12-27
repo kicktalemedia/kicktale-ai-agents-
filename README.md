@@ -29,6 +29,7 @@ Topic Discovery, Trend & Opportunity, Research, Fact Checking, Story Selection, 
 - [Tavily source discovery adapter](src/production_orchestrator/research_sources/tavily.py)
 - [Provider factory](src/production_orchestrator/providers/factory.py)
 - [Performance Learning agent](src/production_orchestrator/performance_learning.py)
+- [Asset intake and approval](src/production_orchestrator/asset_intake.py)
 - [Fact Checking agent](src/production_orchestrator/fact_checking.py)
 - [Story Selection agent](src/production_orchestrator/story_selection.py)
 
@@ -86,7 +87,7 @@ The project can generate scene-level narration WAV files through an optional off
 
 ## Local FFmpeg Video Editing
 
-The optional local FFmpeg renderer assembles scene visuals and approved narration into an MP4 master. See [Local FFmpeg Video Editing](docs/LOCAL_FFMPEG_VIDEO_EDITING.md). Asset sourcing, rights approval, and human QC remain required.
+The optional local FFmpeg renderer assembles scene visuals and approved narration into an MP4 master. See [Local FFmpeg Video Editing](docs/LOCAL_FFMPEG_VIDEO_EDITING.md). Asset sourcing remains a manual input, but exact file hashes, provenance, rights evidence, and per-asset human approval are validated before rendering.
 
 
 ## Technical Quality Control
