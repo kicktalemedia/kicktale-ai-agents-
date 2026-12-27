@@ -57,6 +57,13 @@ class AssetIntakeTests(unittest.TestCase):
         m=self.inspect()
         with self.assertRaises(AssetIntakeError):
             self.manager.approve(m,approvals=self.approval(m,rights_reviewed=False))
+
+    def test_user_supplied_asset_can_use_documented_local_permission(self):
+        visual = plan("user_supplied", "verified")
+        visual["asset_manifest"][0]["rights_evidence"] = "Owner created this file and grants channel use."
+        manifest = self.inspect(visual)
+        self.assertEqual(manifest["assets"][0]["source_type"], "user_supplied")
+
     def test_rejects_external_asset_without_rights_evidence(self):
         visual=plan("licensed_stock","verified")
         visual["asset_manifest"][0].pop("rights_evidence")

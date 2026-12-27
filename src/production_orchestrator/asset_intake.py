@@ -67,7 +67,9 @@ class AssetIntakeManager:
             source_type, rights_status = asset.get("source_type"), asset.get("rights_status")
             if rights_status in {"restricted", "permission_required"}:
                 raise AssetIntakeError(f"Asset {asset_id} is restricted or requires permission.")
-            if source_type in EXTERNAL_TYPES:
+            if rights_status not in {"not_applicable", "verified", "permission_required", "unknown", "restricted"}:
+                raise AssetIntakeError(f"Asset {asset_id} has an unsupported rights status.")
+            if source_type in {"archival", "licensed_stock"}:
                 if rights_status != "verified":
                     raise AssetIntakeError(f"External asset {asset_id} requires verified rights status.")
                 url = asset.get("source_url")
@@ -76,6 +78,12 @@ class AssetIntakeManager:
                 evidence = asset.get("rights_evidence")
                 if not isinstance(evidence, str) or not evidence.strip():
                     raise AssetIntakeError(f"External asset {asset_id} requires a rights_evidence note or document reference.")
+            elif source_type == "user_supplied":
+                if rights_status != "verified":
+                    raise AssetIntakeError(f"User-supplied asset {asset_id} requires a verified owner/permission basis.")
+                evidence = asset.get("rights_evidence")
+                if not isinstance(evidence, str) or not evidence.strip():
+                    raise AssetIntakeError(f"User-supplied asset {asset_id} requires a rights_evidence note.")
             elif source_type == "ai_generated":
                 if rights_status == "verified":
                     raise AssetIntakeError(f"AI asset {asset_id} cannot be auto-marked as rights verified.")

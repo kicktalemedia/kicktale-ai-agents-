@@ -1,47 +1,48 @@
 # Local FFmpeg Video Editing
 
-This renderer assembles the approved script, visual storyboard, scene-level WAV narration, and resolved local visual assets into an MP4 master.
+This renderer assembles the human-approved script, storyboard, scene-level WAV narration, and approved local visual assets into an MP4 master.
 
 ## Requirements
-
 - FFmpeg and FFprobe installed locally and available on PATH.
-- A completed visual plan.
-- A voiceover manifest generated from the exact approved script.
+- A completed visual plan and voiceover manifest for the exact approved script.
 - One local image or video file per storyboard scene.
-- A local file for every asset in the visual plan.
-- Exact-hash human approval for every asset before rendering.
-- Archival/licensed-stock assets require a real source URL, verified rights status, and rights evidence; user-supplied assets require a documented owner/permission basis.
-- AI-generated assets must include the original generation prompt and a human rights review; their rights are never auto-marked as verified.
+- Every asset inspected, rights-reviewed, and approved against its exact SHA-256 before rendering.
 
-## Usage
+## Workflow
 
 ```python
-from production_orchestrator.video_editing import FFmpegVideoEditor
+# The runner is created with your Orchestrator and runtime.
+asset_paths = {"asset-001": "assets/scene-001.png"}
 
-editor = FFmpegVideoEditor()
-result = editor.render(
-    approved_script=approved_script,
-    visual_plan=visual_plan["structured_output"],
-    voiceover_manifest=voiceover_manifest,
-    asset_paths={"asset-001": "assets/scene-001.png"},
-)
-# Inspect first, then approve the exact SHA-256 returned for each asset.
-runner.inspect_visual_assets(job_id, asset_paths=asset_paths)
-runner.run_video_editing(job_id, asset_approvals={"asset-001": {
-    "sha256": "<exact SHA-256 from inspection>", "approved": True,
-    "reviewer": "channel-owner", "rights_reviewed": True,
-    "rights_basis": "Reviewed the asset source and applicable terms."
-}}
-    output_dir="artifacts/video",
-)
+# First call inspects files and returns hashes. It does not render.
+inspection = runner.inspect_visual_assets(job_id, asset_paths=asset_paths)
+
+# Copy the exact SHA-256 from inspection for every asset.
+approvals = {
+    "asset-001": {
+        "sha256": "<exact SHA-256 from inspection>",
+        "approved": True,
+        "reviewer": "channel-owner",
+        "rights_reviewed": True,
+        "rights_basis": "Reviewed the asset source and applicable usage terms."
+    }
+}
+
+# This call verifies the approvals and re-hashes files before rendering.
+result = runner.run_video_editing(job_id, asset_approvals=approvals)
 ```
 
-The output directory receives `rendered_video.mp4` and `captions.srt`. The renderer uses the storyboard aspect ratio (9:16, 16:9, 1:1, or 4:5), H.264 video, AAC audio, and a hard cut between scenes. It pads audio to the scene duration and extends a scene if its narration is longer than the planned visual duration.
+## Rights requirements
+- Archival and licensed-stock assets require a real source URL, verified rights status, and rights evidence.
+- User-supplied assets require verified owner/permission status and a rights-evidence note; a public URL is not required for a local file supplied by the owner.
+- AI-generated assets require the original generation prompt and a human rights review. Their rights are never automatically labelled verified.
+- Restricted or permission-required assets are blocked.
+
+The rights-review acknowledgement records the operator's review; it is not a legal determination by the software. Reviewer identity must be authenticated by the application exposing this workflow.
 
 ## Current limitations
-
-- Exactly one local visual asset per scene; no layered compositions or generated motion.
-- Hard cuts only; transitions, animated camera moves, overlays, music, and sound effects are not implemented yet.
+- Asset files must be supplied locally; this component does not generate or download them.
+- Exactly one visual asset per scene; no layered compositions or generated motion.
+- Hard cuts only; transitions, animated camera moves, overlays, music, and sound effects are not implemented.
 - Captions are scene-level blocks, not word-synchronized subtitles.
-- The renderer does not download or generate assets. Asset sourcing/generation remains a separate production task.
-- A successful render is not release approval. Human QC and final release approval remain mandatory.
+- Passing technical QC and preparing a release candidate do not replace human review and final release approval.
