@@ -197,16 +197,61 @@ class EarlyPipelineRunner:
             return {"job_id": job_id, "status": "failed", "stopped_at": current,
                     "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
 
+
+    def revise_script(self, job_id: str, *, reviewer_comments: str = ""):
+        """Generate a new script version after a human rejects the previous draft."""
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] != "SCRIPT":
+            raise WorkflowError("Script revision is available only after a rejected script review.")
+        review = job.get("script_approval") or {}
+        if review.get("approved") is not False:
+            raise WorkflowError("A rejected human script review is required before revision.")
+        outputs = job.get("pipeline_outputs", {})
+        editorial = (outputs.get("STORY_EDIT") or {}).get("structured_output")
+        candidate = outputs.get("SELECTED_CANDIDATE")
+        if not isinstance(editorial, dict) or not isinstance(candidate, dict):
+            return self._stop(job_id, "SCRIPT", outputs, "The approved story brief and selected candidate are required.")
+        try:
+            instructions = "Revise the previous script using this human feedback. Preserve factual claim traceability and do not introduce unsupported facts. Reviewer feedback: " + reviewer_comments
+            result = self.scriptwriter.write(
+                self._handoff(job, "SCRIPT", instructions),
+                editorial, candidate, channel_config=job.get("channel_config") or {})
+            if result.get("status") == "ready":
+                outputs["SCRIPT"] = result
+                outputs.pop("APPROVED_SCRIPT", None)
+                job["script_approval"] = None
+                job["pipeline_outputs"] = outputs
+                self.orchestrator.store.save(job)
+            self._finish(job_id, "SCRIPT", result, outputs)
+            return {"job_id": job_id, "status": result.get("status", "failed"),
+                    "current_stage": self.orchestrator.get_job(job_id)["current_stage"],
+                    "awaiting_human_script_review": result.get("status") == "ready",
+                    "outputs": outputs}
+        except (AgentRuntimeError, WorkflowError) as exc:
+            current = self.orchestrator.get_job(job_id)["current_stage"]
+            if current == "SCRIPT":
+                self._finish(job_id, current, {"status": "failed",
+                    "summary": f"{type(exc).__name__}: {exc}"}, outputs)
+            return {"job_id": job_id, "status": "failed", "stopped_at": current,
+                    "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
+
     def run_visual_planning(self, job_id: str, *, approved_script=None):
         """Run only after a human has completed SCRIPT_REVIEW."""
         job = self.orchestrator.get_job(job_id)
         if job["current_stage"] != "VISUAL_PLAN":
             raise WorkflowError(f"Visual Planning requires VISUAL_PLAN after human script review; current stage is {job['current_stage']}.")
         outputs = job.get("pipeline_outputs", {})
-        script = approved_script or outputs.get("SCRIPT", {}).get("structured_output")
+        script = outputs.get("APPROVED_SCRIPT")
+        if not self.orchestrator.can_plan_visuals(job):
+            raise WorkflowError("Visual Planning is blocked until the exact script version is approved by a human.")
+        if approved_script is not None and (
+            not isinstance(approved_script, dict) or
+            self._script_fingerprint(approved_script) != self._script_fingerprint(script)
+        ):
+            raise WorkflowError("The supplied script differs from the human-approved script version.")
         candidate = outputs.get("SELECTED_CANDIDATE")
         if not isinstance(script, dict) or not isinstance(candidate, dict):
-            return self._stop(job_id, "VISUAL_PLAN", outputs, "Reviewed script and selected evidence dossier are required.")
+            return self._stop(job_id, "VISUAL_PLAN", outputs, "Human-approved script and selected evidence dossier are required.")
         try:
             result = self.visual_planner.plan(
                 self._handoff(job, "VISUAL_PLAN", "Create a claim-traceable storyboard and rights-aware asset manifest."),
@@ -424,6 +469,12 @@ class EarlyPipelineRunner:
             "release_artifacts": updated["release_artifacts"],
             "awaiting_human_approval": updated["current_stage"] == "FINAL_HUMAN_APPROVAL",
         }
+
+    @staticmethod
+    def _script_fingerprint(script):
+        import hashlib, json
+        payload = json.dumps(script, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
     @staticmethod
     def _handoff(job, stage, instructions):

@@ -1,5 +1,5 @@
-import tempfile, unittest
-from production_orchestrator.engine import JsonJobStore, Orchestrator
+import tempfile, unittest, hashlib, json
+from production_orchestrator.engine import JsonJobStore, Orchestrator, WorkflowError
 from production_orchestrator.pipeline import EarlyPipelineRunner
 
 def sc(): return {"value":4,"rationale":"Editorial assessment."}
@@ -42,6 +42,27 @@ class PipelineTests(unittest.TestCase):
   self.assertEqual(r["status"],"ready"); self.assertEqual(r["selected_candidate_id"],"a")
   self.assertEqual(r["current_stage"],"SCRIPT_REVIEW"); self.assertTrue(r["awaiting_human_script_review"])
   self.assertEqual([x["stage"] for x in self.o.get_job("job_pipeline_01")["stage_runs"]],["DISCOVERY","OPPORTUNITY_ANALYSIS","RESEARCH","FACT_CHECK","STORY_SELECTION","STORY_EDIT","SCRIPT"])
+
+ def test_visual_planning_requires_exact_human_script_approval(self):
+  job=self.o.get_job("job_pipeline_01")
+  script={"working_title":"Approved title","scenes":[{"scene_id":"scene-1","narration":"Approved narration."}]}
+  job["current_stage"]="VISUAL_PLAN"
+  job["pipeline_outputs"]={"SCRIPT":{"structured_output":script},"SELECTED_CANDIDATE":{"candidate_id":"a"}}
+  self.o.store.save(job)
+  with self.assertRaises(WorkflowError):
+   self.runner().run_visual_planning("job_pipeline_01")
+
+ def test_visual_planning_rejects_a_different_script_version(self):
+  job=self.o.get_job("job_pipeline_01")
+  script={"working_title":"Approved title","scenes":[{"scene_id":"scene-1","narration":"Approved narration."}]}
+  job["current_stage"]="SCRIPT_REVIEW"
+  job["pipeline_outputs"]={"SCRIPT":{"structured_output":script},"SELECTED_CANDIDATE":{"candidate_id":"a"}}
+  self.o.store.save(job)
+  fingerprint=hashlib.sha256(json.dumps(script,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")).hexdigest()
+  self.o.approve_script("job_pipeline_01",fingerprint=fingerprint,reviewer="owner",approved=True)
+  altered={**script,"working_title":"Unreviewed title"}
+  with self.assertRaises(WorkflowError):
+   self.runner().run_visual_planning("job_pipeline_01",approved_script=altered)
  def test_requires_sources_before_research(self):
   r=self.runner().run("job_pipeline_01"); self.assertEqual(r["status"],"needs_input"); self.assertEqual(r["current_stage"],"RESEARCH")
  def test_reject_all_does_not_advance(self):

@@ -24,7 +24,7 @@ The Orchestrator coordinates stages, tracks versions, enforces quality gates and
 - Orchestration: `skills/orchestrator/SKILL.md`
 
 ## Executable agents
-Topic Discovery, Trend & Opportunity, Research, Fact Checking, Story Selection, Story Editing, Scriptwriting and Visual Planning have Python implementations with structured validation and tests. The pipeline stops at SCRIPT_REVIEW for human approval; visual planning runs only after that gate. Research supports optional Tavily source discovery; search results are leads, not independent verification.
+Topic Discovery, Trend & Opportunity, Research, Fact Checking, Story Selection, Story Editing, Scriptwriting and Visual Planning have Python implementations with structured validation and tests. The pipeline stops at SCRIPT_REVIEW for exact-version human approval; the dedicated approval action records the reviewer and script fingerprint, and visual planning cannot run without it. Research supports optional Tavily source discovery; search results are leads, not independent verification.
 - [Research agent](src/production_orchestrator/research.py)
 - [Tavily source discovery adapter](src/production_orchestrator/research_sources/tavily.py)
 - [Provider factory](src/production_orchestrator/providers/factory.py)

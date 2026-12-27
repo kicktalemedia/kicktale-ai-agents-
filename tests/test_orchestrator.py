@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+import hashlib
+import json
 
 from production_orchestrator.engine import JsonJobStore, Orchestrator, WorkflowError
 
@@ -7,12 +9,17 @@ from production_orchestrator.engine import JsonJobStore, Orchestrator, WorkflowE
 def complete_to_packaging(orchestrator, job_id):
     stages = [
         "DISCOVERY", "OPPORTUNITY_ANALYSIS", "RESEARCH", "FACT_CHECK",
-        "STORY_SELECTION", "STORY_EDIT", "SCRIPT", "SCRIPT_REVIEW",
-        "VISUAL_PLAN", "VOICEOVER", "VIDEO_EDIT", "QC",
+        "STORY_SELECTION", "STORY_EDIT", "SCRIPT",
     ]
     for stage in stages:
-        if stage == "SCRIPT_REVIEW" and not orchestrator.require_script_review:
-            continue
+        orchestrator.complete_stage(job_id, stage, "ready", output_artifact_ids=[f"{stage.lower()}-v1"])
+    script = {"working_title": "Test release", "scenes": [{"scene_id": "s1", "narration": "Test narration."}]}
+    job = orchestrator.get_job(job_id)
+    job["pipeline_outputs"] = {"SCRIPT": {"structured_output": script}}
+    orchestrator.store.save(job)
+    fingerprint = hashlib.sha256(json.dumps(script, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+    orchestrator.approve_script(job_id, fingerprint=fingerprint, reviewer="test-reviewer", approved=True)
+    for stage in ["VISUAL_PLAN", "VOICEOVER", "VIDEO_EDIT", "QC"]:
         orchestrator.complete_stage(job_id, stage, "ready", output_artifact_ids=[f"{stage.lower()}-v1"])
     return orchestrator.complete_stage(job_id, "PACKAGING", "ready", output_artifact_ids=["package-v1"])
 
@@ -44,6 +51,8 @@ class OrchestratorTests(unittest.TestCase):
             {"artifact_id": "package-v1", "artifact_type": "publishing_package", "sha256": "d" * 64},
         ]
         job = self.orchestrator.set_release_candidate("job_test_01", artifacts)
+        with self.assertRaises(WorkflowError):
+            self.orchestrator.complete_stage("job_test_01", "SCRIPT_REVIEW", "ready")
         with self.assertRaises(WorkflowError):
             self.orchestrator.complete_stage("job_test_01", "FINAL_HUMAN_APPROVAL", "ready")
         with self.assertRaises(WorkflowError):

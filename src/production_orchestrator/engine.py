@@ -143,8 +143,8 @@ class Orchestrator:
             raise WorkflowError(
                 f"Out-of-order stage. Current stage is {job['current_stage']}, not {stage}."
             )
-        if stage in {"FINAL_HUMAN_APPROVAL", "COMPLETED"}:
-            raise WorkflowError(f"{stage} cannot be completed as an ordinary agent stage.")
+        if stage in {"SCRIPT_REVIEW", "FINAL_HUMAN_APPROVAL", "COMPLETED"}:
+            raise WorkflowError(f"{stage} cannot be completed as an ordinary agent stage; use its dedicated approval action.")
         if stage == "PUBLISH":
             if not self.can_publish(job):
                 raise WorkflowError("Publishing blocked: exact release candidate has no valid human approval.")
