@@ -4,21 +4,22 @@
   "title": "Production Job",
   "type": "object",
   "additionalProperties": false,
-  "required": ["job_id", "content_id", "created_at", "updated_at", "status", "current_stage", "channel_config", "stage_runs", "artifact_ids"],
+  "required": ["job_id", "content_id", "created_at", "updated_at", "status", "current_stage", "channel_config", "stage_runs", "artifact_ids", "events"],
   "properties": {
-    "job_id": {"type": "string", "minLength": 1},
+    "job_id": {"type": "string", "minLength": 3},
     "content_id": {"type": "string", "minLength": 1},
     "created_at": {"type": "string", "format": "date-time"},
     "updated_at": {"type": "string", "format": "date-time"},
     "status": {"type": "string", "enum": ["active", "needs_input", "blocked", "awaiting_approval", "published", "failed", "completed"]},
     "current_stage": {"type": "string", "enum": ["DISCOVERY", "OPPORTUNITY_ANALYSIS", "RESEARCH", "FACT_CHECK", "STORY_SELECTION", "STORY_EDIT", "SCRIPT", "SCRIPT_REVIEW", "VISUAL_PLAN", "VOICEOVER", "VIDEO_EDIT", "QC", "PACKAGING", "FINAL_HUMAN_APPROVAL", "PUBLISH", "PERFORMANCE_REVIEW", "COMPLETED"]},
     "channel_config": {"type": "object"},
-    "stage_runs": {"type": "array", "items": {"type": "object", "required": ["stage", "status", "attempt", "started_at"], "properties": {"stage": {"type": "string"}, "status": {"type": "string", "enum": ["running", "ready", "needs_revision", "blocked", "needs_input", "failed"]}, "attempt": {"type": "integer", "minimum": 1}, "started_at": {"type": "string", "format": "date-time"}, "finished_at": {"type": "string", "format": "date-time"}, "input_artifact_ids": {"type": "array", "items": {"type": "string"}}, "output_artifact_ids": {"type": "array", "items": {"type": "string"}}, "notes": {"type": "string"}}, "additionalProperties": false}},
+    "require_script_review": {"type": "boolean"},
+    "stage_runs": {"type": "array", "items": {"type": "object", "required": ["stage", "status", "attempt", "started_at", "finished_at", "output_artifact_ids", "notes"], "properties": {"stage": {"type": "string"}, "status": {"type": "string", "enum": ["ready", "needs_revision", "blocked", "needs_input", "failed"]}, "attempt": {"type": "integer", "minimum": 1}, "started_at": {"type": "string", "format": "date-time"}, "finished_at": {"type": "string", "format": "date-time"}, "output_artifact_ids": {"type": "array", "items": {"type": "string"}}, "notes": {"type": "string"}}, "additionalProperties": false}},
     "artifact_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
-    "release_artifact_ids": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
-    "release_fingerprint": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"},
-    "approval": {"$ref": "approval.schema.json"},
-    "published_record": {"type": "object"},
-    "errors": {"type": "array", "items": {"type": "object"}}
+    "release_artifacts": {"type": "array", "items": {"type": "object", "required": ["artifact_id", "artifact_type", "sha256"], "properties": {"artifact_id": {"type": "string"}, "artifact_type": {"type": "string"}, "sha256": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"}}, "additionalProperties": false}},
+    "release_fingerprint": {"type": ["string", "null"], "pattern": "^[a-fA-F0-9]{64}$"},
+    "approval": {"oneOf": [{"$ref": "approval.schema.json"}, {"type": "null"}]},
+    "published_record": {"type": ["object", "null"]},
+    "events": {"type": "array", "items": {"type": "object", "required": ["event", "at"], "properties": {"event": {"type": "string"}, "at": {"type": "string", "format": "date-time"}, "stage": {"type": "string"}, "status": {"type": "string"}, "fingerprint": {"type": "string"}, "approval_id": {"type": "string"}}, "additionalProperties": false}}
   }
 }
