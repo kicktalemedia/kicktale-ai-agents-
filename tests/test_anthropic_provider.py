@@ -34,7 +34,7 @@ class AnthropicProviderTests(unittest.TestCase):
         provider = AnthropicProvider(api_key="test-key", model="claude-haiku-5-5")
         response = FakeResponse({"content": [
             {"type": "thinking", "thinking": "hidden"},
-            {"type": "text", "text": "{\\"status\\":\\"ready\\"}"}
+            {"type": "text", "text": json.dumps({"status": "ready"})}
         ]})
         with patch("production_orchestrator.providers.anthropic.urlopen", return_value=response) as mocked:
             result = provider.generate(system_prompt="system", user_prompt="user")
