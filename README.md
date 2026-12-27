@@ -12,7 +12,7 @@ The Orchestrator coordinates all stages, tracks versions, enforces quality gates
 
 - skills/topic-discovery/SKILL.md — generate distinctive, researchable story candidates.
 - skills/trend-opportunity/SKILL.md — evaluate audience demand, freshness, competition, and opportunity evidence using traceable observations.
-- skills/research/SKILL.md — collect primary/specialist sources, chronology, and research dossiers.
+- skills/research/SKILL.md — collect and synthesize supplied sources into claim-linked research dossiers.
 - skills/fact-checking/SKILL.md — audit atomic claims and preserve source traceability.
 - skills/story-scriptwriting/SKILL.md — write evidence-faithful, engaging scripts.
 - skills/story-editor/SKILL.md — assess story strength, narrative structure, counterarguments, and editorial risks.
@@ -33,13 +33,14 @@ Machine-readable JSON Schemas are in contracts/schemas/. They define jobs, artif
 
 See [AI Provider Evaluation](docs/AI_PROVIDER_EVALUATION.md) for API price references, model shortlist, and a fair scriptwriting benchmark. No paid provider is activated by default.
 
-## First executable agent
+## Executable agents
 
-The Topic Discovery agent now has a structured output contract and runtime validation. It requires a channel niche, audience, and language; it does not invent trend data or source checks. See [Topic Discovery skill](skills/topic-discovery/SKILL.md), [agent implementation](src/production_orchestrator/topic_discovery.py), and [output schema](contracts/schemas/topic_discovery.schema.json).
+Topic Discovery, Trend & Opportunity Analysis, and Research have Python implementations with structured output validation and automated tests:
+- [Topic Discovery](src/production_orchestrator/topic_discovery.py)
+- [Trend & Opportunity](src/production_orchestrator/trend_opportunity.py)
+- [Research](src/production_orchestrator/research.py)
 
-## First two executable agents
-
-Topic Discovery and Trend & Opportunity Analysis have Python implementations with structured output validation and automated tests. Trend analysis only evaluates evidence passed into it; live search connectors and automated collection are not yet connected. See [Trend & Opportunity agent](src/production_orchestrator/trend_opportunity.py), [skill](skills/trend-opportunity/SKILL.md), and [output schema](contracts/schemas/trend_opportunity.schema.json).
+Trend analysis evaluates supplied observations; it does not yet collect live trend data. Research analyzes supplied source material; live web search, browser extraction and archive retrieval are not yet connected. See [Research Agent design](docs/RESEARCH_AGENT.md).
 
 ## Orchestrator MVP
 
@@ -70,6 +71,6 @@ Support short vertical and longer videos; do not assume Shorts-only. Language, a
 
 ## Current implementation status
 
-Implemented: project/agent specifications, shared contract schemas, provider-neutral orchestration state engine, Topic Discovery agent, and evidence-grounded Trend & Opportunity agent with unit tests.
+Implemented: project/agent specifications, shared contract schemas, provider-neutral orchestration state engine, agent runtime, optional Anthropic provider adapter, Topic Discovery, evidence-grounded Trend & Opportunity, and Research agent with unit tests.
 
-Not yet implemented: live LLM agent adapters, research/search integrations, TTS provider integration, media generation/rendering pipeline, analytics ingestion, production database/worker queue, and live publishing. These require separate implementation, credentials, tests, and explicit authorization.
+Not yet implemented: live LLM execution configuration, research/search integrations, TTS provider integration, media generation/rendering pipeline, analytics ingestion, production database/worker queue, and live publishing. These require separate implementation, credentials, tests, and explicit authorization.
