@@ -5,7 +5,7 @@ A research-first, modular multi-agent workflow for accurate, engaging videos and
 ## End-to-end workflow
 Topic Discovery → Trend & Opportunity Analysis → Research → Fact Checking → Story Selection → Story Editing → Scriptwriting → Visual Planning → Voiceover → Video Editing → Quality Control → Thumbnail & Packaging → Human Approval → Publishing → Performance Learning.
 
-The Orchestrator coordinates stages, tracks versions, enforces quality gates and routes learning into future production.
+The Orchestrator coordinates stages, tracks versions, enforces quality gates and routes evidence-based performance lessons into future production.
 
 ## Dedicated agent skills
 - Topic Discovery: `skills/topic-discovery/SKILL.md`
@@ -28,6 +28,7 @@ Topic Discovery, Trend & Opportunity, Research, Fact Checking, Story Selection, 
 - [Research agent](src/production_orchestrator/research.py)
 - [Tavily source discovery adapter](src/production_orchestrator/research_sources/tavily.py)
 - [Provider factory](src/production_orchestrator/providers/factory.py)
+- [Performance Learning agent](src/production_orchestrator/performance_learning.py)
 - [Fact Checking agent](src/production_orchestrator/fact_checking.py)
 - [Story Selection agent](src/production_orchestrator/story_selection.py)
 

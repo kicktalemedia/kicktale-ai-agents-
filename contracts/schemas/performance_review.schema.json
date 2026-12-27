@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Performance Review",
+  "type": "object",
+  "required": [
+    "video_id",
+    "release_id",
+    "reporting_window",
+    "data_sources",
+    "metric_table",
+    "retention_observations",
+    "audience_feedback_themes",
+    "what_worked",
+    "underperformed",
+    "confidence",
+    "limitations",
+    "hypotheses",
+    "prioritized_experiments",
+    "lessons_for_future_briefs",
+    "summary"
+  ],
+  "properties": {
+    "video_id": {
+      "type": "string"
+    },
+    "release_id": {
+      "type": "string"
+    },
+    "reporting_window": {
+      "type": "string"
+    },
+    "data_sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "metric_table": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "metric",
+          "value"
+        ],
+        "properties": {
+          "metric": {
+            "type": "string"
+          },
+          "value": {},
+          "baseline_value": {},
+          "unit": {
+            "type": "string"
+          },
+          "interpretation": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "retention_observations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "audience_feedback_themes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "what_worked": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "underperformed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "confidence": {
+      "enum": [
+        "high",
+        "medium",
+        "low",
+        "insufficient_data"
+      ]
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "hypotheses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "statement",
+          "evidence",
+          "alternative_explanations",
+          "confidence"
+        ],
+        "properties": {
+          "statement": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "alternative_explanations": {
+            "type": "string"
+          },
+          "confidence": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          }
+        }
+      }
+    },
+    "prioritized_experiments": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "required": [
+          "experiment_id",
+          "hypothesis",
+          "primary_variable",
+          "change",
+          "comparison_basis",
+          "measurement_window",
+          "success_metric"
+        ],
+        "properties": {
+          "experiment_id": {
+            "type": "string"
+          },
+          "hypothesis": {
+            "type": "string"
+          },
+          "primary_variable": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string"
+          },
+          "comparison_basis": {
+            "type": "string"
+          },
+          "measurement_window": {
+            "type": "string"
+          },
+          "success_metric": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "lessons_for_future_briefs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "summary": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}
