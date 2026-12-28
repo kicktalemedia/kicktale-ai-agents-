@@ -2,7 +2,7 @@
 
 ## Status
 
-Implementation status: shot-level contracts, deterministic timeline compilation, asset intake for multiple shots, and an offline-tested FFmpeg multi-shot renderer are implemented on this branch. Stock-video search and AI video provider integrations remain proposals and are not implemented.
+Implementation status: shot-level contracts, a Visual Planning Agent that proposes two-to-four story-dependent shots per scene, voiceover-scaled shot duration shares, multi-shot AI image asset generation, asset intake, and an offline-tested FFmpeg multi-shot renderer are implemented on this branch. Stock-video search and AI video provider integrations remain proposals and are not implemented.
 
 ## Goal
 
@@ -102,7 +102,7 @@ The first implementation should support sequential shots and hard cuts/fades. Ad
 - Synthetic offline FFmpeg integration tests; no provider calls.
 - The legacy one-asset renderer remains available. The pipeline routes shot-level plans to the new method.
 
-### Phase 3 — Media discovery (not implemented)
+### Phase 2.5 — Automated multi-shot visual planning (implemented on this branch)\n- Visual Planning Agent returns ordered shot lists while preserving exact approved narration and claim references.\n- Each shot references one manifest asset; scene timing uses duration shares scaled to the actual TTS duration.\n- AI image generation accepts assets referenced by multiple shots; non-AI media remains operator-supplied.\n- AI video generation remains explicitly unavailable.\n\n### Phase 3 — Media discovery (not implemented)
 - Add a Pexels video-search adapter behind an explicit opt-in.
 - Save candidate source metadata and require operator selection and rights evidence before download/intake.
 
