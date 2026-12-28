@@ -204,6 +204,159 @@ class EarlyPipelineRunner:
                     "error": f"{type(exc).__name__}: {exc}", "outputs": outputs}
 
 
+    def advance_to_next_gate(
+        self, job_id: str, *,
+        source_provider=None, source_material_by_candidate=None,
+        trend_evidence=None, competitor_evidence=None, audience_feedback=None,
+        research_brief_overrides=None, editorial_constraints=None,
+        supplied_asset_paths=None, asset_approvals=None,
+        voice_profile=None, platforms=None, reviewer_comments="",
+        voiceover_output_dir="artifacts/voiceover",
+        generated_asset_dir="artifacts/generated_assets",
+        asset_intake_dir="artifacts/assets", video_output_dir="artifacts/video",
+        qc_output_dir="artifacts/qc", packaging_output_dir="artifacts/packaging",
+    ):
+        """Advance the job through automated stages and stop at each human gate.
+
+        This is the single resume entry point for the production workflow. It
+        never approves scripts/assets/releases on the user's behalf and never
+        publishes to a platform.
+        """
+        job = self.orchestrator.get_job(job_id)
+        stage = job["current_stage"]
+
+        if stage == "DISCOVERY":
+            return self.run(
+                job_id, source_provider=source_provider,
+                source_material_by_candidate=source_material_by_candidate,
+                trend_evidence=trend_evidence,
+                competitor_evidence=competitor_evidence,
+                audience_feedback=audience_feedback,
+                research_brief_overrides=research_brief_overrides,
+                editorial_constraints=editorial_constraints,
+            )
+
+        if stage == "SCRIPT_REVIEW":
+            return {
+                "job_id": job_id, "status": "awaiting_approval",
+                "current_stage": stage, "awaiting_human_script_review": True,
+                "summary": "Review and approve or reject the exact script version before production continues.",
+                "outputs": job.get("pipeline_outputs", {}),
+            }
+
+        if stage == "SCRIPT":
+            result = self.revise_script(job_id, reviewer_comments=reviewer_comments)
+            result["awaiting_human_script_review"] = result.get("status") == "ready"
+            return result
+
+        if stage == "VISUAL_PLAN":
+            result = self.run_visual_planning(job_id)
+            if result.get("status") != "ready":
+                return result
+
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] == "VOICEOVER":
+            result = self.run_voiceover(
+                job_id, output_dir=voiceover_output_dir, voice_profile=voice_profile
+            )
+            if result.get("status") != "ready":
+                return result
+
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] == "VIDEO_EDIT":
+            outputs = job.get("pipeline_outputs", {})
+            intake = outputs.get("ASSET_INTAKE")
+            if not isinstance(intake, dict):
+                paths = supplied_asset_paths
+                if paths is None and self.visual_asset_generator is not None:
+                    generated = self.generate_visual_assets(
+                        job_id, output_dir=generated_asset_dir
+                    )
+                    if generated.get("status") != "generated_awaiting_asset_intake_and_human_approval":
+                        return generated
+                    paths = generated.get("asset_paths")
+                if paths is None:
+                    return {
+                        "job_id": job_id, "status": "needs_input",
+                        "current_stage": "VIDEO_EDIT",
+                        "summary": "Supply the planned media files or explicitly configure an image-generation provider. No media provider is called automatically.",
+                        "awaiting_asset_files": True,
+                    }
+                inspected = self.inspect_visual_assets(
+                    job_id, asset_paths=paths, output_dir=asset_intake_dir
+                )
+                return {
+                    "job_id": job_id, "status": inspected.get("status", "needs_input"),
+                    "current_stage": "VIDEO_EDIT",
+                    "awaiting_human_asset_approval": inspected.get("awaiting_human_asset_approval", False),
+                    "summary": "Assets inspected. Review the files and approve each exact SHA-256 before rendering.",
+                    "asset_intake": inspected,
+                }
+
+            if intake.get("status") == "awaiting_approval" and asset_approvals is None:
+                return {
+                    "job_id": job_id, "status": "awaiting_approval",
+                    "current_stage": "VIDEO_EDIT",
+                    "awaiting_human_asset_approval": True,
+                    "assets": intake.get("assets", []),
+                    "summary": "Human approval of every exact asset hash is required before rendering.",
+                }
+
+            result = self.run_video_editing(
+                job_id, asset_approvals=asset_approvals,
+                output_dir=video_output_dir,
+            )
+            if result.get("status") != "ready":
+                return result
+
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] == "QC":
+            result = self.run_quality_control(job_id, output_dir=qc_output_dir)
+            if result.get("status") != "ready":
+                return result
+
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] == "PACKAGING":
+            result = self.run_packaging(
+                job_id, platforms=platforms, output_dir=packaging_output_dir
+            )
+            if result.get("status") != "ready":
+                return result
+
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] == "FINAL_HUMAN_APPROVAL":
+            if not job.get("release_fingerprint"):
+                result = self.prepare_release_candidate(job_id)
+                return {
+                    **result,
+                    "status": "awaiting_approval",
+                    "awaiting_human_final_video_approval": True,
+                    "summary": "Release files are fingerprinted. Watch the complete video and approve this exact release before publishing.",
+                }
+            return {
+                "job_id": job_id, "status": "awaiting_approval",
+                "current_stage": "FINAL_HUMAN_APPROVAL",
+                "release_fingerprint": job.get("release_fingerprint"),
+                "release_artifacts": job.get("release_artifacts", []),
+                "awaiting_human_final_video_approval": True,
+            }
+
+        job = self.orchestrator.get_job(job_id)
+        if job["current_stage"] == "PUBLISH":
+            return {
+                "job_id": job_id, "status": "needs_input",
+                "current_stage": "PUBLISH",
+                "summary": "The exact release is approved. A platform-specific publishing connector and explicit publishing action are still required.",
+                "publishing_blocked_until_connector": True,
+            }
+
+        return {
+            "job_id": job_id, "status": job.get("status", "active"),
+            "current_stage": job.get("current_stage"),
+            "summary": "No automated action is available for the current workflow state.",
+            "outputs": job.get("pipeline_outputs", {}),
+        }
+
     def revise_script(self, job_id: str, *, reviewer_comments: str = ""):
         """Generate a new script version after a human rejects the previous draft."""
         job = self.orchestrator.get_job(job_id)
