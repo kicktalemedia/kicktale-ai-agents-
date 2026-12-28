@@ -147,7 +147,7 @@ def compile_timeline(*, visual_plan: dict[str, Any],
                 "duration_seconds": round(duration, 6),
                 "visual_concept": shot.get("visual_concept", ""),
                 "shot_composition": shot.get("shot_composition", ""),
-                "camera_motion": shot.get("camera_motion", "none"),
+                "camera_motion": shot.get("camera_motion"),
                 "transition_in": shot.get("transition_in", "hard_cut"),
             })
             scene_cursor = end
