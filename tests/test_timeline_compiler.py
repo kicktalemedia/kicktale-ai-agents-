@@ -76,6 +76,24 @@ class TimelineCompilerTests(unittest.TestCase):
             compile_timeline(visual_plan=plan, voiceover_manifest=voice(),
                              approved_asset_ids={"image-1"})
 
+    def test_rejects_storyboard_order_different_from_voiceover(self):
+        plan = {
+            "storyboard": [
+                {"scene_id": "scene-2", "narration": "Second.", "asset_ids": ["asset-2"]},
+                {"scene_id": "scene-1", "narration": "First.", "asset_ids": ["asset-1"]},
+            ],
+            "asset_manifest": [
+                {"asset_id": "asset-1", "source_type": "original_graphic", "rights_status": "unknown"},
+                {"asset_id": "asset-2", "source_type": "original_graphic", "rights_status": "unknown"},
+            ],
+        }
+        voiceover = {"scene_audio": [
+            {"scene_id": "scene-1", "duration_seconds": 2.0},
+            {"scene_id": "scene-2", "duration_seconds": 2.0},
+        ]}
+        with self.assertRaises(TimelineCompilationError):
+            compile_timeline(visual_plan=plan, voiceover_manifest=voiceover)
+
     def test_rejects_unknown_asset_reference(self):
         plan = base_plan()
         plan["storyboard"][0]["shots"][1]["asset_id"] = "missing"
