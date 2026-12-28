@@ -84,7 +84,7 @@ class AssetIntakeManager:
                 evidence = asset.get("rights_evidence")
                 if not isinstance(evidence, str) or not evidence.strip():
                     raise AssetIntakeError(f"User-supplied asset {asset_id} requires a rights_evidence note.")
-            elif source_type == "ai_generated":
+            elif source_type in {"ai_generated", "ai_generated_image", "ai_generated_video"}:
                 if rights_status == "verified":
                     raise AssetIntakeError(f"AI asset {asset_id} cannot be auto-marked as rights verified.")
                 prompt = asset.get("generation_prompt")
