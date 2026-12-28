@@ -58,6 +58,34 @@ class VisualAssetGeneratorTests(unittest.TestCase):
             VisualAssetGenerator(provider).generate(visual_plan=visual,output_dir=tmp)
         self.assertEqual(provider.calls,[])
 
+
+    def test_downloads_stock_video_with_provenance_and_pending_rights_review(self):
+        class FakeStockProvider:
+            def __init__(self): self.calls=[]
+            def search_and_download(self, *, query, output_path, aspect_ratio):
+                self.calls.append((query, aspect_ratio))
+                path=Path(output_path); path.parent.mkdir(parents=True,exist_ok=True); path.write_bytes(b"fake-stock-video")
+                return {"path":str(path),"provider":"pexels","source_url":"https://www.pexels.com/video/example/",
+                    "creator":"Example Creator","creator_url":"https://www.pexels.com/@example/",
+                    "attribution":"Video by Example Creator via Pexels",
+                    "license_url":"https://www.pexels.com/license/",
+                    "rights_status":"unknown","rights_evidence":"Pexels license reference; human review required."}
+        visual=plan()
+        visual["asset_manifest"]=[{"asset_id":"asset-1","source_type":"licensed_stock",
+            "rights_status":"unknown","search_query":"cinematic medieval city aerial at dusk",
+            "scene_ids":["scene-1"],"creator":"","attribution":"","restrictions":[],"claim_ids":[]}]
+        visual["storyboard"]=[{"scene_id":"scene-1","asset_ids":["asset-1"]}]
+        stock=FakeStockProvider()
+        with tempfile.TemporaryDirectory() as tmp:
+            result=VisualAssetGenerator(stock_provider=stock).generate(visual_plan=visual,output_dir=tmp)
+            record=result["assets"]["asset-1"]
+            self.assertEqual(result["generated_count"],0)
+            self.assertTrue(record["downloaded"])
+            self.assertEqual(record["rights_status"],"unknown")
+            self.assertTrue(record["human_rights_review_required"])
+            self.assertEqual(visual["asset_manifest"][0]["source_url"],"https://www.pexels.com/video/example/")
+            self.assertEqual(stock.calls,[("cinematic medieval city aerial at dusk","9:16")])
+
     def test_rejects_verified_ai_asset(self):
         visual=plan(); visual["asset_manifest"][0]["rights_status"]="verified"
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(VisualAssetGenerationError):
