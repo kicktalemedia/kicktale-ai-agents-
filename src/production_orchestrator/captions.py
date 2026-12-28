@@ -26,16 +26,27 @@ def build_phrase_cues(text: str, alignment: dict[str, Any], *, offset: float = 0
         raise CaptionAlignmentError("Character alignment does not match the exact narration text.")
     if isinstance(offset, bool) or not isinstance(offset, (int, float)) or not math.isfinite(offset) or offset < 0:
         raise CaptionAlignmentError("Caption offset must be a finite non-negative number.")
+    if isinstance(max_words, bool) or not isinstance(max_words, int) or max_words < 1:
+        raise CaptionAlignmentError("max_words must be a positive integer.")
+    if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 1:
+        raise CaptionAlignmentError("max_chars must be a positive integer.")
+    previous_start = previous_char_end = 0.0
     for start, end in zip(starts, ends):
         if (isinstance(start, bool) or isinstance(end, bool) or
             not isinstance(start, (int, float)) or not isinstance(end, (int, float)) or
-            not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start):
-            raise CaptionAlignmentError("Character timestamps must be finite, non-negative, and increasing.")
+            not math.isfinite(start) or not math.isfinite(end) or start < previous_start or
+            end < start or end < previous_char_end):
+            raise CaptionAlignmentError("Character timestamps must be finite, non-negative, and monotonic.")
+        previous_start, previous_char_end = float(start), float(end)
 
     words = []
     for match in re.finditer(r"\S+", text):
         first, last = match.start(), match.end() - 1
-        words.append((float(starts[first]), float(ends[last]), match.group(0)))
+        word_start = min(float(x) for x in starts[first:last + 1])
+        word_end = max(float(x) for x in ends[first:last + 1])
+        if word_end <= word_start:
+            raise CaptionAlignmentError("A word has no positive speech duration.")
+        words.append((word_start, word_end, match.group(0)))
     cues = []
     group = []
     group_chars = 0
@@ -71,7 +82,9 @@ def format_srt(timeline: list[tuple[float, float, str]], *, max_line_chars: int 
 
     blocks = []
     for index, (start, end, caption) in enumerate(timeline, start=1):
-        if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start:
+        if (isinstance(start, bool) or isinstance(end, bool) or
+            not isinstance(start, (int, float)) or not isinstance(end, (int, float)) or
+            not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start):
             raise CaptionAlignmentError("SRT cue timestamps must be finite and increasing.")
         wrapped = textwrap.fill(" ".join(str(caption).split()), width=max_line_chars,
                                 break_long_words=False, break_on_hyphens=False)
