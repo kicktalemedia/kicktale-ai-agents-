@@ -8,7 +8,7 @@ def plan(source_type="ai_generated", rights_status="unknown"):
     asset = {"asset_id":"asset-1","asset_type":"image","scene_ids":["scene-1"],
         "source_type":source_type,"rights_status":rights_status,"creator":"","attribution":"",
         "restrictions":[],"claim_ids":[]}
-    if source_type == "ai_generated":
+    if source_type in {"ai_generated", "ai_generated_image", "ai_generated_video"}:
         asset["generation_prompt"] = "A clearly illustrative cinematic reconstruction."
     if source_type == "licensed_stock":
         asset.update({"source_url":"https://stock.example/item/1",
@@ -57,6 +57,41 @@ class AssetIntakeTests(unittest.TestCase):
         m=self.inspect()
         with self.assertRaises(AssetIntakeError):
             self.manager.approve(m,approvals=self.approval(m,rights_reviewed=False))
+
+    def test_inspects_multiple_assets_used_by_one_multishot_scene(self):
+        second = self.root / "second.png"
+        second.write_bytes(b"second image bytes")
+        visual = {
+            "storyboard": [{
+                "scene_id": "scene-1",
+                "shots": [
+                    {"shot_id": "shot-1", "asset_id": "asset-1"},
+                    {"shot_id": "shot-2", "asset_id": "asset-2"},
+                ],
+            }],
+            "asset_manifest": [
+                {"asset_id": "asset-1", "asset_type": "image", "scene_ids": ["scene-1"],
+                 "source_type": "ai_generated_image", "rights_status": "unknown",
+                 "generation_prompt": "Cinematic illustrative still."},
+                {"asset_id": "asset-2", "asset_type": "video", "scene_ids": ["scene-1"],
+                 "source_type": "ai_generated_video", "rights_status": "unknown",
+                 "generation_prompt": "Short cinematic motion clip."},
+            ],
+        }
+        manifest = self.manager.inspect(
+            visual_plan=visual,
+            asset_paths={"asset-1": self.file, "asset-2": second},
+            output_dir=self.root / "multi-intake",
+        )
+        self.assertEqual(manifest["asset_count"], 2)
+        self.assertEqual(
+            {item["source_type"] for item in manifest["assets"]},
+            {"ai_generated_image", "ai_generated_video"},
+        )
+        self.assertEqual(
+            {tuple(item["scene_ids"]) for item in manifest["assets"]},
+            {("scene-1",)},
+        )
 
     def test_user_supplied_asset_can_use_documented_local_permission(self):
         visual = plan("user_supplied", "verified")
