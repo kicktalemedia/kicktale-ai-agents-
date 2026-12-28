@@ -126,6 +126,8 @@ def compile_timeline(*, visual_plan: dict[str, Any],
             if abs(total - 1.0) > 0.001:
                 raise TimelineCompilationError(f"Shot duration_share values for scene {sid} must sum to 1.0.")
             durations = [voice_duration * item[3] for item in prepared]
+            # Keep the final boundary exact even when shares sum within tolerance.
+            durations[-1] += voice_duration - sum(durations)
         else:
             if abs(total - voice_duration) > duration_tolerance_seconds:
                 raise TimelineCompilationError(
