@@ -291,6 +291,242 @@ class FFmpegVideoEditor:
             ],
         }
 
+
+    def render_multishot(self, *, approved_script: dict[str, Any], visual_plan: dict[str, Any],
+                         voiceover_manifest: dict[str, Any], asset_paths: dict[str, str | Path],
+                         output_dir: str | Path, approved_asset_ids: set[str] | None = None,
+                         width: int | None = None, height: int | None = None,
+                         camera_motion: str = "slow_zoom") -> dict[str, Any]:
+        """Render multiple image/video shots per scene with one continuous narration track.
+
+        Video sources are trimmed to the planned shot duration. If a source clip is
+        shorter than its shot, its final frame is held; it is never silently looped.
+        Shot transitions are hard cuts in this first renderer iteration.
+        """
+        from production_orchestrator.timeline_compiler import (
+            TimelineCompilationError, compile_timeline,
+        )
+
+        if script_fingerprint(approved_script) != voiceover_manifest.get("script_sha256"):
+            raise VideoEditingError("Voiceover was not generated from this exact approved script.")
+        if camera_motion not in {"none", "slow_zoom"}:
+            raise VideoEditingError("camera_motion must be none or slow_zoom.")
+        scenes = approved_script.get("scenes")
+        storyboard = visual_plan.get("storyboard")
+        if not isinstance(scenes, list) or not scenes or not isinstance(storyboard, list):
+            raise VideoEditingError("Approved script and multi-shot storyboard are required.")
+        if len(scenes) != len(storyboard):
+            raise VideoEditingError("Script and storyboard must contain the same number of scenes.")
+        for index, scene in enumerate(scenes):
+            item = storyboard[index]
+            if (not isinstance(item, dict) or item.get("scene_id") != scene.get("scene_id")
+                    or item.get("narration") != scene.get("narration")):
+                raise VideoEditingError("Storyboard must preserve approved scene order and narration exactly.")
+        if not isinstance(asset_paths, dict):
+            raise VideoEditingError("asset_paths must map visual asset IDs to local files.")
+
+        try:
+            compiled = compile_timeline(
+                visual_plan=visual_plan,
+                voiceover_manifest=voiceover_manifest,
+                approved_asset_ids=approved_asset_ids or set(),
+            )
+        except TimelineCompilationError as exc:
+            raise VideoEditingError(str(exc)) from exc
+
+        asset_by_id = {asset["asset_id"]: asset for asset in visual_plan["asset_manifest"]}
+        voice_by_scene = {item["scene_id"]: item for item in voiceover_manifest["scene_audio"]}
+        resolved_shots = []
+        for shot in compiled["shots"]:
+            asset_id = shot["asset_id"]
+            asset = asset_by_id[asset_id]
+            source_type = asset["source_type"]
+            if source_type in {"ai_generated", "ai_generated_image", "ai_generated_video"}:
+                if asset_id not in (approved_asset_ids or set()):
+                    raise VideoEditingError(f"AI-generated asset {asset_id} requires explicit human asset approval.")
+            local_path = Path(asset_paths.get(asset_id, "")).expanduser().resolve()
+            if not local_path.is_file():
+                raise VideoEditingError(f"Local file is missing for asset {asset_id}.")
+            extension = local_path.suffix.lower()
+            if extension not in self.IMAGE_EXTENSIONS | self.VIDEO_EXTENSIONS:
+                raise VideoEditingError(f"Unsupported visual file extension for asset {asset_id}.")
+            if shot.get("transition_in", "hard_cut") != "hard_cut":
+                raise VideoEditingError("Multi-shot renderer currently supports hard_cut shot transitions only.")
+            resolved_shots.append((shot, local_path, extension))
+
+        scene_audio = []
+        for scene in scenes:
+            voice = voice_by_scene.get(scene["scene_id"])
+            if not voice:
+                raise VideoEditingError(f"Voiceover missing for scene {scene['scene_id']}.")
+            audio_path = Path(voice.get("audio_path", "")).expanduser().resolve()
+            if not audio_path.is_file():
+                raise VideoEditingError(f"Voiceover WAV is missing for scene {scene['scene_id']}.")
+            duration = float(voice.get("duration_seconds", 0))
+            if duration <= 0:
+                raise VideoEditingError(f"Invalid voiceover duration for scene {scene['scene_id']}.")
+            scene_audio.append((scene, voice, audio_path, duration))
+
+        aspect = visual_plan.get("aspect_ratio", "9:16")
+        if width is None or height is None:
+            dimensions = {"9:16": (1080, 1920), "16:9": (1920, 1080),
+                          "1:1": (1080, 1080), "4:5": (1080, 1350)}
+            width, height = dimensions.get(aspect, (1080, 1920))
+        if (isinstance(width, bool) or isinstance(height, bool) or not isinstance(width, int)
+                or not isinstance(height, int) or width < 2 or height < 2
+                or width % 2 or height % 2):
+            raise VideoEditingError("Output width and height must be positive even integers.")
+
+        destination = Path(output_dir).expanduser().resolve()
+        destination.mkdir(parents=True, exist_ok=True)
+        output_video = destination / "rendered_video.mp4"
+        captions_path = destination / "captions.srt"
+        caption_timeline = []
+        cursor = 0.0
+        all_aligned = True
+        for scene, voice, _, duration in scene_audio:
+            alignment = voice.get("alignment")
+            if isinstance(alignment, dict):
+                try:
+                    caption_timeline.extend(
+                        build_phrase_cues(scene["narration"], alignment, offset=cursor)
+                    )
+                except ValueError as exc:
+                    raise VideoEditingError(
+                        f"Invalid speech alignment for scene {scene['scene_id']}: {exc}"
+                    ) from exc
+            else:
+                all_aligned = False
+                caption_timeline.append((cursor, cursor + duration, scene["narration"]))
+            cursor += duration
+        captions_path.write_text(format_srt(caption_timeline), encoding="utf-8")
+
+        with tempfile.TemporaryDirectory(prefix="video-multishot-", dir=str(destination)) as work:
+            work_dir = Path(work)
+            segment_paths = []
+            for index, (shot, visual, extension) in enumerate(resolved_shots, start=1):
+                duration = float(shot["duration_seconds"])
+                shot_motion = shot.get("camera_motion")
+                if shot_motion is None:
+                    shot_motion = camera_motion if extension in self.IMAGE_EXTENSIONS else "none"
+                if shot_motion not in {"none", "slow_zoom"}:
+                    raise VideoEditingError("Unsupported camera motion for shot " + str(shot.get("shot_id")) + ".")
+                if extension in self.VIDEO_EXTENSIONS and shot_motion != "none":
+                    raise VideoEditingError("Source video shots must use camera_motion=none; motion is already in the source clip.")
+                segment = work_dir / f"shot-{index:04d}.mp4"
+                if extension in self.IMAGE_EXTENSIONS:
+                    input_args = ["-loop", "1", "-framerate", "30", "-i", str(visual)]
+                else:
+                    input_args = ["-i", str(visual)]
+                if extension in self.IMAGE_EXTENSIONS and shot_motion == "slow_zoom":
+                    zoom_width = round(width * 1.06 / 2) * 2
+                    zoom_height = round(height * 1.06 / 2) * 2
+                    video_filter = (
+                        f"scale={zoom_width}:{zoom_height}:force_original_aspect_ratio=increase,"
+                        f"crop={zoom_width}:{zoom_height},setsar=1,"
+                        f"zoompan=z='min(1+0.00035*on,1.04)':"
+                        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                        f"d=1:s={width}x{height}:fps=30"
+                    )
+                else:
+                    video_filter = (
+                        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+                        f"crop={width}:{height},setsar=1,fps=30"
+                    )
+                # trim removes excess source duration; tpad freezes the final frame
+                # only when a source clip is shorter than its planned shot.
+                video_filter += (
+                    f",tpad=stop_mode=clone:stop_duration={duration:.6f},"
+                    f"trim=duration={duration:.6f},setpts=PTS-STARTPTS,format=yuv420p"
+                )
+                command = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+                command.extend(input_args)
+                command.extend(["-t", f"{duration:.6f}", "-vf", video_filter,
+                                "-an", "-r", "30", "-c:v", "libx264",
+                                "-preset", "veryfast", "-crf", "20",
+                                "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+                                str(segment)])
+                self._run(command, "FFmpeg failed to render a storyboard shot.")
+                if not segment.is_file() or segment.stat().st_size == 0:
+                    raise VideoEditingError(f"FFmpeg did not create shot segment {index}.")
+                segment_paths.append(segment)
+
+            concat_file = work_dir / "video-concat.txt"
+            concat_file.write_text(
+                "\n".join("file '" + str(path).replace("'", "'\\''") + "'"
+                          for path in segment_paths) + "\n",
+                encoding="utf-8",
+            )
+            silent_video = work_dir / "visual-track.mp4"
+            self._run([
+                self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "concat", "-safe", "0", "-i", str(concat_file),
+                "-c", "copy", "-movflags", "+faststart", str(silent_video),
+            ], "FFmpeg failed to assemble the multi-shot visual track.")
+
+            audio_command = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+            for _, _, audio_path, _ in scene_audio:
+                audio_command.extend(["-i", str(audio_path)])
+            audio_filters = []
+            audio_labels = []
+            for index, (_, _, _, duration) in enumerate(scene_audio):
+                label = f"narration{index}"
+                audio_filters.append(
+                    f"[{index}:a]aresample=48000,"
+                    f"aformat=sample_fmts=fltp:channel_layouts=stereo,"
+                    f"apad,atrim=duration={duration:.6f},asetpts=PTS-STARTPTS[{label}]"
+                )
+                audio_labels.append(f"[{label}]")
+            audio_filters.append(
+                "".join(audio_labels)
+                + f"concat=n={len(audio_labels)}:v=0:a=1[narration]"
+            )
+            narration_track = work_dir / "continuous-narration.m4a"
+            audio_command.extend([
+                "-filter_complex", ";".join(audio_filters),
+                "-map", "[narration]", "-c:a", "aac", "-b:a", "192k",
+                "-ar", "48000", "-ac", "2", str(narration_track),
+            ])
+            self._run(audio_command, "FFmpeg failed to join continuous scene narration.")
+
+            self._run([
+                self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(silent_video), "-i", str(narration_track),
+                "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                "-c:a", "aac", "-b:a", "192k", "-shortest",
+                "-movflags", "+faststart", str(output_video),
+            ], "FFmpeg failed to mux the multi-shot video and narration.")
+
+        if not output_video.is_file() or output_video.stat().st_size == 0:
+            raise VideoEditingError("Final multi-shot MP4 was not created.")
+        probe = self._probe(output_video)
+        return {
+            "status": "ready",
+            "video_path": str(output_video),
+            "captions_path": str(captions_path),
+            "duration_seconds": probe["duration_seconds"],
+            "width": probe["width"],
+            "height": probe["height"],
+            "codec": probe["codec"],
+            "script_sha256": voiceover_manifest["script_sha256"],
+            "scene_count": len(scenes),
+            "shot_count": len(resolved_shots),
+            "audio_tracks": {"narration": True, "background_music": False,
+                             "sound_effect_count": 0},
+            "render_settings": {
+                "mode": "multi_shot", "shot_transition": "hard_cut",
+                "camera_motion": camera_motion, "caption_timing":
+                "character_aligned" if all_aligned else "scene_level_or_mixed",
+            },
+            "limitations": [
+                "Video clips are trimmed to shot duration; short clips hold their final frame and are not looped.",
+                "Shot transitions are hard cuts in this iteration.",
+                "Captions are exported as an SRT sidecar; burned-in captions are not yet supported by this method.",
+                "Background music and sound effects are not yet mixed by this method.",
+                "A human must review visual accuracy, pacing, audio quality, and rights before release.",
+            ],
+        }
+
     def _run(self, command: list[str], message: str) -> None:
         try:
             result = subprocess.run(command, capture_output=True, text=True,

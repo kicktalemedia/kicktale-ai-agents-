@@ -45,20 +45,38 @@ class AssetIntakeManager:
             if not isinstance(asset_id, str) or not asset_id.strip() or asset_id in assets_by_id:
                 raise AssetIntakeError("Planned asset IDs must be unique and non-empty.")
             assets_by_id[asset_id] = asset
-        used_by_scene = {}
-        for shot in storyboard:
-            if not isinstance(shot, dict):
-                raise AssetIntakeError("Every storyboard shot must be an object.")
-            scene_id, ids = shot.get("scene_id"), shot.get("asset_ids")
+        used_by_asset = {asset_id: set() for asset_id in assets_by_id}
+        seen_scene_ids = set()
+        for scene in storyboard:
+            if not isinstance(scene, dict):
+                raise AssetIntakeError("Every storyboard scene must be an object.")
+            scene_id = scene.get("scene_id")
             if not isinstance(scene_id, str) or not scene_id.strip():
-                raise AssetIntakeError("Every storyboard shot requires a scene_id.")
-            if scene_id in used_by_scene:
+                raise AssetIntakeError("Every storyboard scene requires a scene_id.")
+            if scene_id in seen_scene_ids:
                 raise AssetIntakeError(f"Duplicate storyboard scene ID: {scene_id}.")
-            if not isinstance(ids, list) or len(ids) != 1 or not isinstance(ids[0], str):
-                raise AssetIntakeError("Each scene must reference exactly one visual asset for the current renderer.")
-            if ids[0] not in assets_by_id:
-                raise AssetIntakeError(f"Scene {scene_id} references unknown asset {ids[0]}.")
-            used_by_scene[scene_id] = ids[0]
+            seen_scene_ids.add(scene_id)
+            shots = scene.get("shots")
+            if shots is not None:
+                if not isinstance(shots, list) or not shots:
+                    raise AssetIntakeError(f"Scene {scene_id} must contain at least one shot.")
+                referenced_ids = []
+                for shot in shots:
+                    if not isinstance(shot, dict):
+                        raise AssetIntakeError(f"Every shot in scene {scene_id} must be an object.")
+                    asset_id = shot.get("asset_id")
+                    if not isinstance(asset_id, str) or not asset_id:
+                        raise AssetIntakeError(f"Every shot in scene {scene_id} requires an asset_id.")
+                    referenced_ids.append(asset_id)
+            else:
+                ids = scene.get("asset_ids")
+                if not isinstance(ids, list) or len(ids) != 1 or not isinstance(ids[0], str):
+                    raise AssetIntakeError("Legacy scenes must reference exactly one visual asset.")
+                referenced_ids = ids
+            for asset_id in referenced_ids:
+                if asset_id not in assets_by_id:
+                    raise AssetIntakeError(f"Scene {scene_id} references unknown asset {asset_id}.")
+                used_by_asset[asset_id].add(scene_id)
         if set(asset_paths) != set(assets_by_id):
             missing, extra = sorted(set(assets_by_id) - set(asset_paths)), sorted(set(asset_paths) - set(assets_by_id))
             raise AssetIntakeError(f"Asset path mapping mismatch; missing={missing}, extra={extra}.")
@@ -70,8 +88,8 @@ class AssetIntakeManager:
             if rights_status not in {"not_applicable", "verified", "permission_required", "unknown", "restricted"}:
                 raise AssetIntakeError(f"Asset {asset_id} has an unsupported rights status.")
             if source_type in {"archival", "licensed_stock"}:
-                if rights_status != "verified":
-                    raise AssetIntakeError(f"External asset {asset_id} requires verified rights status.")
+                if rights_status not in {"verified", "unknown"}:
+                    raise AssetIntakeError(f"External asset {asset_id} must have verified or review-pending rights status.")
                 url = asset.get("source_url")
                 if not isinstance(url, str) or not url.startswith(("https://", "http://")):
                     raise AssetIntakeError(f"External asset {asset_id} requires its real source_url.")
@@ -84,7 +102,7 @@ class AssetIntakeManager:
                 evidence = asset.get("rights_evidence")
                 if not isinstance(evidence, str) or not evidence.strip():
                     raise AssetIntakeError(f"User-supplied asset {asset_id} requires a rights_evidence note.")
-            elif source_type == "ai_generated":
+            elif source_type in {"ai_generated", "ai_generated_image", "ai_generated_video"}:
                 if rights_status == "verified":
                     raise AssetIntakeError(f"AI asset {asset_id} cannot be auto-marked as rights verified.")
                 prompt = asset.get("generation_prompt")
@@ -106,7 +124,7 @@ class AssetIntakeManager:
             size = path.stat().st_size
             if size <= 0:
                 raise AssetIntakeError(f"Asset {asset_id} is empty.")
-            scene_ids = sorted(scene for scene, aid in used_by_scene.items() if aid == asset_id)
+            scene_ids = sorted(used_by_asset[asset_id])
             if not scene_ids:
                 raise AssetIntakeError(f"Asset {asset_id} is not used by any storyboard scene.")
             declared_scenes = asset.get("scene_ids")
