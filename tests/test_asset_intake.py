@@ -99,6 +99,14 @@ class AssetIntakeTests(unittest.TestCase):
         manifest = self.inspect(visual)
         self.assertEqual(manifest["assets"][0]["source_type"], "user_supplied")
 
+    def test_accepts_stock_asset_with_unknown_rights_for_human_review(self):
+        visual = plan("licensed_stock", "unknown")
+        manifest = self.inspect(visual)
+        self.assertEqual(manifest["status"], "awaiting_approval")
+        self.assertEqual(manifest["assets"][0]["rights_status"], "unknown")
+        approved = self.manager.approve(manifest, approvals=self.approval(manifest))
+        self.assertEqual(approved["status"], "approved")
+
     def test_rejects_external_asset_without_rights_evidence(self):
         visual=plan("licensed_stock","verified")
         visual["asset_manifest"][0].pop("rights_evidence")
