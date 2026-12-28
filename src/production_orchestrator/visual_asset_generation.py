@@ -197,6 +197,7 @@ class VisualAssetGenerator:
         result = {"status": "generated_awaiting_asset_intake_and_human_approval",
                   "asset_count": len(records),
                   "generated_count": sum(1 for item in records.values() if item.get("generated")),
+                  "downloaded_count": sum(1 for item in records.values() if item.get("downloaded")),
                   "asset_paths": paths, "assets": records, "manifest_path": str(manifest_path)}
         manifest_path.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
         return result
