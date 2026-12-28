@@ -1,0 +1,393 @@
+{
+  "plan_status": "human_review_required_before_asset_generation",
+  "visual_style": "Historically grounded, restrained cinematic space-documentary illustration; consistent Apollo-era spacecraft design, cool deep-space palette and natural film grain.",
+  "aspect_ratio": "9:16",
+  "storyboard": [
+    {
+      "scene_id": "scene_1",
+      "narration": "In 1970, Apollo 13 was heading toward the Moon. Then an oxygen tank exploded. The lunar landing was abandoned, and three astronauts had to use the tiny lunar module as a lifeboat to get home.",
+      "claim_ids": [
+        "A13-C01",
+        "A13-C02"
+      ],
+      "shots": [
+        {
+          "shot_id": "scene_1_shot_1",
+          "asset_id": "a13_scene_1_wide",
+          "duration_share": 0.45,
+          "visual_concept": "A vertical wide view of the Apollo command and service module with the lunar module attached, travelling through deep space; the Moon distant behind it. Show the spacecraft configuration accurately and communicate isolation without depicting an invented explosion.",
+          "visual_type": "ai_generated",
+          "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
+          "camera_motion": "slow_push_in",
+          "transition_in": "hard_cut",
+          "claim_ids": [
+            "A13-C01",
+            "A13-C02"
+          ]
+        },
+        {
+          "shot_id": "scene_1_shot_2",
+          "asset_id": "a13_scene_1_damage_detail",
+          "duration_share": 0.55,
+          "visual_concept": "A closer view of the damaged service module and attached lunar module, emphasizing the serious mechanical failure and the lifeboat role.",
+          "visual_type": "ai_generated",
+          "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
+          "camera_motion": "restrained_detail_hold",
+          "transition_in": "hard_cut",
+          "claim_ids": [
+            "A13-C01",
+            "A13-C02"
+          ]
+        }
+      ]
+    },
+    {
+      "scene_id": "scene_2",
+      "narration": "But another problem was building. Every breath added carbon dioxide to the cabin. The lunar module's filters were running out, and the crew needed a solution fast.",
+      "claim_ids": [
+        "A13-C03"
+      ],
+      "shots": [
+        {
+          "shot_id": "scene_2_shot_1",
+          "asset_id": "a13_scene_2_cabin_establishing",
+          "duration_share": 0.4,
+          "visual_concept": "A cramped Apollo-era lunar module cabin with environmental-control equipment and hoses; atmosphere conveys pressure without fabricated instrument readouts.",
+          "visual_type": "ai_generated",
+          "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
+          "camera_motion": "slow_push_in",
+          "transition_in": "hard_cut",
+          "claim_ids": [
+            "A13-C03"
+          ]
+        },
+        {
+          "shot_id": "scene_2_shot_2",
+          "asset_id": "a13_scene_2_filter_detail",
+          "duration_share": 0.6,
+          "visual_concept": "A close-up of the lithium-hydroxide filter equipment and airflow connections, making the limited filtration capacity the visual focus without inventing measurements.",
+          "visual_type": "ai_generated",
+          "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
+          "camera_motion": "restrained_detail_hold",
+          "transition_in": "hard_cut",
+          "claim_ids": [
+            "A13-C03"
+          ]
+        }
+      ]
+    },
+    {
+      "scene_id": "scene_3",
+      "narration": "There were spare filters aboard the command module. But they were square. The lunar module's filter openings were round. The right equipment was there — it simply wouldn't fit.",
+      "claim_ids": [
+        "A13-C04"
+      ],
+      "shots": [
+        {
+          "shot_id": "scene_3_shot_1",
+          "asset_id": "a13_scene_3_square_canister",
+          "duration_share": 0.45,
+          "visual_concept": "A clean isolated view of the square command-module lithium-hydroxide canister, with its shape unmistakable.",
+          "visual_type": "ai_generated",
+          "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
+          "camera_motion": "slow_push_in",
+          "transition_in": "hard_cut",
+          "claim_ids": [
+            "A13-C04"
+          ]
+        },
+        {
+          "shot_id": "scene_3_shot_2",
+          "asset_id": "a13_scene_3_round_opening",
+          "duration_share": 0.55,
+          "visual_concept": "A separate close-up of the lunar-module circular filter opening, clearly contrasting with the square canister shown in the previous shot.",
+          "visual_type": "ai_generated",
+          "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
+          "camera_motion": "restrained_detail_hold",
+          "transition_in": "hard_cut",
+          "claim_ids": [
+            "A13-C04"
+          ]
+        }
+      ]
+    },
+    {
+      "scene_id": "scene_4",
+      "narration": "Back on Earth, NASA engineers gathered the materials available to the astronauts: plastic bags, cardboard, tape, and a spacesuit hose. They worked out a way to connect the square filter to the round system.",
+      "claim_ids": [
+        "A13-C05"
+      ],
+      "shots": [
+        {
+          "shot_id": "scene_4_shot_1",
+          "asset_id": "a13_scene_4_engineering_solution",
+          "duration_share": 0.4,
+          "visual_concept": "A restrained Mission Control engineering scene: a small group of engineers studying a practical spacecraft life-support problem, with no fabricated readable documents or displays.",
+          "visual_type": "ai_generated",
+          "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
+          "camera_motion": "slow_push_in",
+          "transition_in": "hard_cut",
+          "claim_ids": [
+            "A13-C05"
+          ]
+        },
+        {
+          "shot_id": "scene_4_shot_2",
+          "asset_id": "a13_scene_4_adapter_assembly",
+          "duration_share": 0.6,
+          "visual_concept": "Inside the lunar module, show the square canister, plastic bag material, cardboard, tape and suit hose arranged into the improvised connection; no identifiable faces.",
+          "visual_type": "ai_generated",
+          "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
+          "camera_motion": "restrained_detail_hold",
+          "transition_in": "hard_cut",
+          "claim_ids": [
+            "A13-C05"
+          ]
+        }
+      ]
+    },
+    {
+      "scene_id": "scene_5",
+      "narration": "The instructions were sent to the astronauts, who built the improvised device aboard the spacecraft. It helped control the carbon dioxide and supported the crew's journey home.\n\nApollo 13 never reached the Moon. But human ingenuity helped bring all three astronauts safely back to Earth.",
+      "claim_ids": [
+        "A13-C06"
+      ],
+      "shots": [
+        {
+          "shot_id": "scene_5_shot_1",
+          "asset_id": "a13_scene_5_filter_in_use",
+          "duration_share": 0.35,
+          "visual_concept": "The improvised filter adapter installed inside the lunar module, showing the practical solution in use without invented technical readings.",
+          "visual_type": "ai_generated",
+          "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
+          "camera_motion": "slow_push_in",
+          "transition_in": "hard_cut",
+          "claim_ids": [
+            "A13-C06"
+          ]
+        },
+        {
+          "shot_id": "scene_5_shot_2",
+          "asset_id": "a13_scene_5_safe_return",
+          "duration_share": 0.65,
+          "visual_concept": "An Apollo command module descending beneath three parachutes over the Pacific, conveying safe return rather than a Moon landing.",
+          "visual_type": "ai_generated",
+          "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
+          "camera_motion": "restrained_detail_hold",
+          "transition_in": "hard_cut",
+          "claim_ids": [
+            "A13-C06"
+          ]
+        }
+      ]
+    }
+  ],
+  "asset_manifest": [
+    {
+      "asset_id": "a13_scene_1_wide",
+      "asset_type": "illustrative_image",
+      "scene_ids": [
+        "scene_1"
+      ],
+      "source_type": "ai_generated",
+      "rights_status": "unknown",
+      "creator": "",
+      "attribution": "",
+      "restrictions": [
+        "AI-generated historical reconstruction; never label or present as authentic archival media.",
+        "Human visual, factual and rights review required before use."
+      ],
+      "claim_ids": [
+        "A13-C01",
+        "A13-C02"
+      ],
+      "generation_prompt": "A historically grounded, clearly illustrative AI reconstruction of the 1970 Apollo spacecraft in deep space, command and service module with lunar module attached, Moon in the distance. Vertical 9:16, central silhouette, period-correct spacecraft proportions and thermal insulation, restrained documentary lighting, no giant fireball, no identifiable astronaut likeness, no logos, no readable text, no watermark. Never present as archival imagery."
+    },
+    {
+      "asset_id": "a13_scene_1_damage_detail",
+      "asset_type": "illustrative_image",
+      "scene_ids": [
+        "scene_1"
+      ],
+      "source_type": "ai_generated",
+      "rights_status": "unknown",
+      "creator": "",
+      "attribution": "",
+      "restrictions": [
+        "AI-generated historical reconstruction; never label or present as authentic archival media.",
+        "Human visual, factual and rights review required before use."
+      ],
+      "claim_ids": [
+        "A13-C01",
+        "A13-C02"
+      ],
+      "generation_prompt": "A close cinematic detail of a historically plausible Apollo 13 service module after an oxygen-tank failure, visibly damaged exterior with lunar module still attached. Clearly illustrative reconstruction, vertical 9:16, realistic 1970 spacecraft materials, restrained documentary style, no explosion, no modern hardware, no invented logos or readable text, no watermark, not archival."
+    },
+    {
+      "asset_id": "a13_scene_2_cabin_establishing",
+      "asset_type": "illustrative_image",
+      "scene_ids": [
+        "scene_2"
+      ],
+      "source_type": "ai_generated",
+      "rights_status": "unknown",
+      "creator": "",
+      "attribution": "",
+      "restrictions": [
+        "AI-generated historical reconstruction; never label or present as authentic archival media.",
+        "Human visual, factual and rights review required before use."
+      ],
+      "claim_ids": [
+        "A13-C03"
+      ],
+      "generation_prompt": "Clearly illustrative 1970 Apollo lunar module interior, cramped cabin, period-correct environmental-control equipment, hoses and panels, restrained amber warning glow, no legible displays or fabricated numbers, vertical 9:16 documentary realism, no astronaut portrait, no logos, captions or watermark, not archival."
+    },
+    {
+      "asset_id": "a13_scene_2_filter_detail",
+      "asset_type": "illustrative_image",
+      "scene_ids": [
+        "scene_2"
+      ],
+      "source_type": "ai_generated",
+      "rights_status": "unknown",
+      "creator": "",
+      "attribution": "",
+      "restrictions": [
+        "AI-generated historical reconstruction; never label or present as authentic archival media.",
+        "Human visual, factual and rights review required before use."
+      ],
+      "claim_ids": [
+        "A13-C03"
+      ],
+      "generation_prompt": "Macro documentary-style illustrative reconstruction of Apollo-era lunar module life-support filter equipment and connected hoses, period-correct materials, confined cabin background, subtle tense lighting, no readable labels, no fake numbers, no modern screens, vertical 9:16, no logos or watermark, not archival."
+    },
+    {
+      "asset_id": "a13_scene_3_square_canister",
+      "asset_type": "illustrative_image",
+      "scene_ids": [
+        "scene_3"
+      ],
+      "source_type": "ai_generated",
+      "rights_status": "unknown",
+      "creator": "",
+      "attribution": "",
+      "restrictions": [
+        "AI-generated historical reconstruction; never label or present as authentic archival media.",
+        "Human visual, factual and rights review required before use."
+      ],
+      "claim_ids": [
+        "A13-C04"
+      ],
+      "generation_prompt": "A historically grounded illustrative product-style close-up of a 1970 Apollo command-module square lithium-hydroxide canister, shown alone on a dark neutral engineering surface, accurate simple geometry, realistic period aerospace materials, vertical 9:16, crisp central framing, no labels, no logos, no invented markings, no watermark, not archival."
+    },
+    {
+      "asset_id": "a13_scene_3_round_opening",
+      "asset_type": "illustrative_image",
+      "scene_ids": [
+        "scene_3"
+      ],
+      "source_type": "ai_generated",
+      "rights_status": "unknown",
+      "creator": "",
+      "attribution": "",
+      "restrictions": [
+        "AI-generated historical reconstruction; never label or present as authentic archival media.",
+        "Human visual, factual and rights review required before use."
+      ],
+      "claim_ids": [
+        "A13-C04"
+      ],
+      "generation_prompt": "A historically grounded illustrative macro close-up of a circular Apollo lunar-module lithium-hydroxide filter opening or duct connection, shown clearly and separately, period-correct engineering materials, vertical 9:16, crisp circular geometry, no labels or readable text, no logos, no modern parts, no watermark, not archival."
+    },
+    {
+      "asset_id": "a13_scene_4_engineering_solution",
+      "asset_type": "illustrative_image",
+      "scene_ids": [
+        "scene_4"
+      ],
+      "source_type": "ai_generated",
+      "rights_status": "unknown",
+      "creator": "",
+      "attribution": "",
+      "restrictions": [
+        "AI-generated historical reconstruction; never label or present as authentic archival media.",
+        "Human visual, factual and rights review required before use."
+      ],
+      "claim_ids": [
+        "A13-C05"
+      ],
+      "generation_prompt": "Clearly illustrative 1970-era NASA Mission Control engineering environment, engineers seen from behind or as indistinct silhouettes studying a practical spacecraft life-support problem, analog-era consoles only, no identifiable real-person likenesses, no invented readable text or numbers, vertical 9:16 restrained documentary cinematography, no fake insignia, no watermark, not archival."
+    },
+    {
+      "asset_id": "a13_scene_4_adapter_assembly",
+      "asset_type": "illustrative_image",
+      "scene_ids": [
+        "scene_4"
+      ],
+      "source_type": "ai_generated",
+      "rights_status": "unknown",
+      "creator": "",
+      "attribution": "",
+      "restrictions": [
+        "AI-generated historical reconstruction; never label or present as authentic archival media.",
+        "Human visual, factual and rights review required before use."
+      ],
+      "claim_ids": [
+        "A13-C05"
+      ],
+      "generation_prompt": "Clearly illustrative, historically grounded Apollo 13 lunar module interior showing the improvised carbon-dioxide filter adapter being assembled from a square lithium-hydroxide canister, plastic bag material, cardboard, tape and a spacesuit hose leading toward a round duct. Make the practical connection the focal point, vertical 9:16, period-correct cabin, no identifiable faces, no fake labels, logos or watermark, not archival."
+    },
+    {
+      "asset_id": "a13_scene_5_filter_in_use",
+      "asset_type": "illustrative_image",
+      "scene_ids": [
+        "scene_5"
+      ],
+      "source_type": "ai_generated",
+      "rights_status": "unknown",
+      "creator": "",
+      "attribution": "",
+      "restrictions": [
+        "AI-generated historical reconstruction; never label or present as authentic archival media.",
+        "Human visual, factual and rights review required before use."
+      ],
+      "claim_ids": [
+        "A13-C06"
+      ],
+      "generation_prompt": "Clearly illustrative reconstruction of the Apollo 13 improvised square lithium-hydroxide canister adapter installed and in use inside a 1970 lunar module cabin, plastic bag material, cardboard, tape and suit hose visible, period-correct details, no readable instrument numbers, vertical 9:16 documentary realism, no identifiable astronaut likeness, no logos or watermark, not archival."
+    },
+    {
+      "asset_id": "a13_scene_5_safe_return",
+      "asset_type": "illustrative_image",
+      "scene_ids": [
+        "scene_5"
+      ],
+      "source_type": "ai_generated",
+      "rights_status": "unknown",
+      "creator": "",
+      "attribution": "",
+      "restrictions": [
+        "AI-generated historical reconstruction; never label or present as authentic archival media.",
+        "Human visual, factual and rights review required before use."
+      ],
+      "claim_ids": [
+        "A13-C06"
+      ],
+      "generation_prompt": "Clearly illustrative historically grounded reconstruction of the Apollo 13 command module descending beneath three parachutes over the Pacific Ocean during its safe return, correct capsule proportions and parachute arrangement, subtle distant recovery vessel, natural daylight, vertical 9:16 cinematic documentary realism, no Moon surface, no identifiable astronauts, no fake logos, readable text or watermark, not archival."
+    }
+  ],
+  "continuity_notes": [
+    "One consistent narrator carries the story; visuals are silent illustration only.",
+    "Maintain the same 1970 Apollo spacecraft design language and restrained documentary grade.",
+    "Do not create identifiable likenesses of the Apollo 13 astronauts.",
+    "Use hard cuts and preserve the central phone-safe composition."
+  ],
+  "unresolved_asset_needs": [
+    "No authentic archival footage has been sourced; all planned visuals are AI-generated illustrative reconstructions."
+  ],
+  "visual_risk_notes": [
+    "All ten planned assets are synthetic historical reconstructions and must never be represented as archival imagery.",
+    "Verify the square canister, round opening, improvised adapter and parachute arrangement against NASA source material during visual review.",
+    "Scene 4 narration remains exactly as approved despite the dossier's suggested wording clarification."
+  ]
+}
