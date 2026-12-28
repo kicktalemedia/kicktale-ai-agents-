@@ -30,7 +30,7 @@ class EarlyPipelineRunner:
 
     def __init__(self, orchestrator: Orchestrator, runtime: AgentRuntime, *,
                  topic_agent=None, trend_agent=None, research_agent=None,
-                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None, voiceover_provider=None, video_editor=None, quality_control=None, packaging_agent=None, thumbnail_generator=None, visual_asset_provider=None):
+                 fact_check_agent=None, selection_agent=None, story_editor=None, scriptwriter=None, visual_planner=None, voiceover_provider=None, video_editor=None, quality_control=None, packaging_agent=None, thumbnail_generator=None, visual_asset_provider=None, stock_asset_provider=None):
         self.orchestrator = orchestrator
         self.topic = topic_agent or TopicDiscoveryAgent(runtime)
         self.trend = trend_agent or TrendOpportunityAgent(runtime)
@@ -47,7 +47,10 @@ class EarlyPipelineRunner:
         self.thumbnail_generator = thumbnail_generator or FFmpegThumbnailGenerator()
         self.performance_learning = PerformanceLearningAgent(runtime)
         self.asset_intake = AssetIntakeManager()
-        self.visual_asset_generator = VisualAssetGenerator(visual_asset_provider) if visual_asset_provider is not None else None
+        self.visual_asset_generator = (
+            VisualAssetGenerator(visual_asset_provider, stock_provider=stock_asset_provider)
+            if visual_asset_provider is not None or stock_asset_provider is not None else None
+        )
 
     def run(self, job_id: str, *, trend_evidence=None, competitor_evidence=None,
             audience_feedback=None, source_provider=None,
