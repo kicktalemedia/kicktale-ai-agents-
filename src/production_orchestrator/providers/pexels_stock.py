@@ -1,4 +1,4 @@
-"""Pexels stock-video search and download adapter.
+"""Pexels stock-video search and ranked candidate selection.
 
 No network requests occur during construction. A PEXELS_API_KEY is required
 only when search_and_download() is explicitly called.
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -18,7 +19,7 @@ class StockMediaError(RuntimeError):
 
 
 class PexelsStockVideoProvider:
-    """Search and download one Pexels video with source and creator metadata."""
+    """Search, rank, and download a Pexels video with source metadata."""
 
     search_endpoint = "https://api.pexels.com/videos/search"
     license_url = "https://www.pexels.com/license/"
@@ -36,20 +37,25 @@ class PexelsStockVideoProvider:
         return cls(timeout_seconds=float(os.getenv("PEXELS_TIMEOUT_SECONDS", "45")))
 
     def search_and_download(self, *, query: str, output_path: str | Path,
-                            aspect_ratio: str = "9:16") -> dict:
+                            aspect_ratio: str = "9:16",
+                            target_duration_seconds: float | None = None) -> dict:
         if not self.api_key:
             raise StockMediaError("Pexels API key is not configured. Set PEXELS_API_KEY.")
         if not isinstance(query, str) or not query.strip():
             raise StockMediaError("A non-empty stock search query is required.")
         if aspect_ratio not in {"9:16", "16:9", "1:1"}:
             raise StockMediaError("Stock video aspect_ratio must be 9:16, 16:9, or 1:1.")
+        if target_duration_seconds is not None and (
+                isinstance(target_duration_seconds, bool)
+                or not isinstance(target_duration_seconds, (int, float))
+                or target_duration_seconds <= 0):
+            raise StockMediaError("target_duration_seconds must be a positive number.")
 
-        params = urlencode({"query": query.strip(), "per_page": 12,
+        params = urlencode({"query": query.strip(), "per_page": 20,
                             "orientation": {"9:16": "portrait", "16:9": "landscape",
                                             "1:1": "square"}[aspect_ratio]})
         request = Request(f"{self.search_endpoint}?{params}",
-                          headers={"Authorization": self.api_key,
-                                   "Accept": "application/json"})
+                          headers={"Authorization": self.api_key, "Accept": "application/json"})
         try:
             with urlopen(request, timeout=self.timeout_seconds) as response:
                 body = response.read(5 * 1024 * 1024 + 1)
@@ -67,7 +73,9 @@ class PexelsStockVideoProvider:
         if not videos:
             raise StockMediaError(f"No Pexels videos found for query: {query.strip()}.")
 
-        video, video_file = self._choose_video(videos, aspect_ratio)
+        video, video_file, selection = self._choose_video(
+            videos, aspect_ratio, query=query.strip(),
+            target_duration_seconds=target_duration_seconds)
         link = video_file.get("link")
         if not isinstance(link, str) or not link.startswith("https://videos.pexels.com/"):
             raise StockMediaError("Pexels returned a video URL outside the trusted video host.")
@@ -95,39 +103,66 @@ class PexelsStockVideoProvider:
         return {
             "path": str(destination), "source_type": "licensed_stock",
             "provider": "pexels", "provider_video_id": video.get("id"),
-            "source_url": source_url, "creator": creator,
-            "creator_url": creator_url,
+            "source_url": source_url, "creator": creator, "creator_url": creator_url,
             "attribution": f"Video by {creator} via Pexels" if creator else "Pexels video",
-            "license_url": self.license_url,
-            "rights_status": "unknown",
+            "license_url": self.license_url, "rights_status": "unknown",
             "rights_evidence": "Pexels license reference supplied; human must review the current license and intended use before approval.",
             "query": query.strip(), "width": video_file.get("width"),
-            "height": video_file.get("height"), "size_bytes": len(data),
+            "height": video_file.get("height"), "duration_seconds": video.get("duration"),
+            "size_bytes": len(data), "selection": selection,
         }
 
     @staticmethod
-    def _choose_video(videos, aspect_ratio):
+    def _tokens(value):
+        return {word for word in re.findall(r"[a-z0-9]+", str(value).lower())
+                if len(word) > 2}
+
+    @classmethod
+    def _choose_video(cls, videos, aspect_ratio, *, query="", target_duration_seconds=None):
         target = {"9:16": 9 / 16, "16:9": 16 / 9, "1:1": 1.0}[aspect_ratio]
+        query_tokens = cls._tokens(query)
         candidates = []
-        for video in videos:
+        for video_index, video in enumerate(videos):
             if not isinstance(video, dict):
                 continue
+            tags = video.get("tags", [])
+            tag_text = " ".join(
+                tag.get("title", "") if isinstance(tag, dict) else str(tag)
+                for tag in tags) if isinstance(tags, list) else ""
+            searchable = " ".join((video.get("url", ""), video.get("alt", ""), tag_text))
+            overlap = len(query_tokens & cls._tokens(searchable))
+            duration = video.get("duration")
+            duration_delta = (abs(float(duration) - target_duration_seconds)
+                              if target_duration_seconds is not None
+                              and isinstance(duration, (int, float)) else 0.0)
             files = video.get("video_files", [])
             if not isinstance(files, list):
                 continue
-            for item in files:
+            for file_index, item in enumerate(files):
                 if not isinstance(item, dict) or item.get("file_type") not in {"video/mp4", None}:
                     continue
                 width, height = item.get("width"), item.get("height")
-                link = item.get("link")
                 if not isinstance(width, int) or not isinstance(height, int) or height <= 0:
                     continue
-                ratio = width / height
-                mismatch = abs(ratio - target)
+                mismatch = abs((width / height) - target)
                 quality = {"hd": 0, "sd": 1}.get(item.get("quality"), 2)
-                candidates.append((mismatch, quality, -min(width * height, 3840 * 2160),
-                                   video, item))
+                pixels = width * height
+                # Pexels search order is a relevance signal; metadata adds shot-fit ranking.
+                rank = (-overlap, mismatch, duration_delta, quality,
+                        -min(pixels, 3840 * 2160), video_index, file_index)
+                candidates.append((rank, video, item, {
+                    "query_token_matches": overlap,
+                    "aspect_ratio_deviation": round(mismatch, 4),
+                    "duration_difference_seconds": round(duration_delta, 2),
+                    "quality": item.get("quality", "unknown"),
+                    "resolution": f"{width}x{height}",
+                    "pexels_search_position": video_index + 1,
+                    "candidates_considered": 0,
+                }))
         if not candidates:
             raise StockMediaError("Pexels results contained no usable MP4 video files.")
-        candidates.sort(key=lambda row: row[:3])
-        return candidates[0][3], candidates[0][4]
+        candidates.sort(key=lambda row: row[0])
+        chosen = candidates[0]
+        selection = chosen[3]
+        selection["candidates_considered"] = len(candidates)
+        return chosen[1], chosen[2], selection
