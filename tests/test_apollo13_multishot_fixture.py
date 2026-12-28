@@ -14,7 +14,7 @@ EXAMPLE = ROOT / "examples" / "apollo13_short"
 def load_approved_script():
     markdown = (EXAMPLE / "approved_script.md").read_text(encoding="utf-8")
     matches = re.findall(
-        r"## Scene (\\d+) — [^\\n]+\\n\\n(.*?)(?=\\n## Scene |\\n---|\\Z)",
+        r"## Scene (\d+) — [^\n]+\n\n(.*?)(?=\n## Scene |\n---|\Z)",
         markdown,
         flags=re.DOTALL,
     )
@@ -28,10 +28,10 @@ def load_approved_script():
     scenes = []
     for number, body in matches:
         scene_id = f"scene_{number}"
-        paragraphs = [part.strip() for part in body.strip().split("\\n\\n") if part.strip()]
+        paragraphs = [part.strip() for part in body.strip().split("\n\n") if part.strip()]
         scenes.append({
             "scene_id": scene_id,
-            "narration": "\\n\\n".join(paragraphs),
+            "narration": "\n\n".join(paragraphs),
             "claim_ids": claim_map[scene_id],
             "factual_content": True,
         })
@@ -99,9 +99,7 @@ class Apollo13MultiShotFixtureTests(unittest.TestCase):
             {"scene_id": f"scene_{index}", "duration_seconds": duration}
             for index, duration in enumerate(durations, start=1)
         ]}
-        approved_for_fixture = {
-            asset["asset_id"] for asset in self.plan["asset_manifest"]
-        }
+        approved_for_fixture = {asset["asset_id"] for asset in self.plan["asset_manifest"]}
         timeline = compile_timeline(
             visual_plan=self.plan,
             voiceover_manifest=voiceover,
