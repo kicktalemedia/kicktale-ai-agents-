@@ -27,6 +27,73 @@ def fixtures(tmp):
 
 
 class VideoEditingTests(unittest.TestCase):
+
+    def test_renders_real_mp4_with_speech_aligned_burned_in_captions(self):
+        import shutil
+        import subprocess
+        import wave
+
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("FFmpeg and FFprobe are required for the render smoke test.")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "scene.png"
+            image_result = subprocess.run([
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=navy:s=180x320",
+                "-frames:v", "1", str(image)
+            ], capture_output=True, text=True, check=False)
+            self.assertEqual(image_result.returncode, 0, image_result.stderr)
+            audio = root / "narration.wav"
+            with wave.open(str(audio), "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(44100)
+                wav.writeframes(bytes(44100 * 2 * 2))
+
+            narration = "Test captions now."
+            script = {"scenes": [{"scene_id": "s1", "narration": narration}]}
+            visual = {
+                "aspect_ratio": "9:16",
+                "storyboard": [{"scene_id": "s1", "narration": narration,
+                    "start_seconds": 0, "end_seconds": 2, "asset_ids": ["a1"]}],
+                "asset_manifest": [{"asset_id": "a1", "source_type": "ai_generated",
+                    "rights_status": "unknown", "scene_ids": ["s1"]}]
+            }
+            alignment = {
+                "characters": list(narration),
+                "character_start_times_seconds": [index * 0.05 for index in range(len(narration))],
+                "character_end_times_seconds": [(index + 1) * 0.05 for index in range(len(narration))]
+            }
+            voice = {"script_sha256": script_fingerprint(script), "scene_audio": [
+                {"scene_id": "s1", "audio_path": str(audio), "duration_seconds": 2,
+                 "alignment": alignment}
+            ]}
+            result = FFmpegVideoEditor(timeout_seconds=120).render(
+                approved_script=script, visual_plan=visual, voiceover_manifest=voice,
+                asset_paths={"a1": image}, output_dir=root / "render",
+                approved_asset_ids={"a1"}, width=180, height=320,
+                transition="hard_cut", camera_motion="none", burn_captions=True
+            )
+
+            rendered = Path(result["video_path"])
+            self.assertTrue(rendered.is_file())
+            self.assertGreater(rendered.stat().st_size, 0)
+            self.assertEqual(result["width"], 180)
+            self.assertEqual(result["height"], 320)
+            self.assertTrue(result["render_settings"]["burn_captions"])
+            self.assertEqual(result["render_settings"]["caption_timing"], "character_aligned")
+            srt = Path(result["captions_path"]).read_text(encoding="utf-8")
+            self.assertIn("Test captions now.", srt)
+            probe = subprocess.run([
+                "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                "-of", "csv=p=0", str(rendered)
+            ], capture_output=True, text=True, check=False)
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+            self.assertIn("video", probe.stdout)
+            self.assertIn("audio", probe.stdout)
+
     def test_requires_explicit_approval_for_ai_asset(self):
         with tempfile.TemporaryDirectory() as tmp:
             script, visual, voice, assets = fixtures(tmp)
