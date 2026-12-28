@@ -2,35 +2,31 @@
 
 This renderer assembles the human-approved script, storyboard, scene-level WAV narration, and approved local visual assets into an MP4 master.
 
+## Cinematic render options
+
+The renderer now supports optional scene fades and audio beds while preserving the existing asset and script approval gates.
+
+```python
+result = runner.run_video_editing(
+    job_id,
+    asset_approvals=approvals,
+    transition="fade",              # or "hard_cut"
+    transition_seconds=0.25,
+    background_music_path="assets/music-bed.wav",
+    music_volume=0.14,               # 0.0 to 1.0
+    sound_effects=[
+        {"path": "assets/impact.wav", "at_seconds": 8.5, "volume": 0.65}
+    ],
+)
+```
+
+Music and sound effects must be supplied as local files. The renderer does not search for or download them. Sound effects use absolute timeline offsets. Music is mixed below the narration and fades near the end.
+
 ## Requirements
 - FFmpeg and FFprobe installed locally and available on PATH.
 - A completed visual plan and voiceover manifest for the exact approved script.
 - One local image or video file per storyboard scene.
 - Every asset inspected, rights-reviewed, and approved against its exact SHA-256 before rendering.
-
-## Workflow
-
-```python
-# The runner is created with your Orchestrator and runtime.
-asset_paths = {"asset-001": "assets/scene-001.png"}
-
-# First call inspects files and returns hashes. It does not render.
-inspection = runner.inspect_visual_assets(job_id, asset_paths=asset_paths)
-
-# Copy the exact SHA-256 from inspection for every asset.
-approvals = {
-    "asset-001": {
-        "sha256": "<exact SHA-256 from inspection>",
-        "approved": True,
-        "reviewer": "channel-owner",
-        "rights_reviewed": True,
-        "rights_basis": "Reviewed the asset source and applicable usage terms."
-    }
-}
-
-# This call verifies the approvals and re-hashes files before rendering.
-result = runner.run_video_editing(job_id, asset_approvals=approvals)
-```
 
 ## Rights requirements
 - Archival and licensed-stock assets require a real source URL, verified rights status, and rights evidence.
@@ -41,8 +37,8 @@ result = runner.run_video_editing(job_id, asset_approvals=approvals)
 The rights-review acknowledgement records the operator's review; it is not a legal determination by the software. Reviewer identity must be authenticated by the application exposing this workflow.
 
 ## Current limitations
-- Asset files must be supplied locally; this component does not generate or download them.
+- Scene fades are fade-to/from-black, not overlapping cross-dissolves.
+- Still-image camera movement and animated/word-synchronized captions are not yet implemented.
 - Exactly one visual asset per scene; no layered compositions or generated motion.
-- Hard cuts only; transitions, animated camera moves, overlays, music, and sound effects are not implemented.
-- Captions are scene-level blocks, not word-synchronized subtitles.
-- Passing technical QC and preparing a release candidate do not replace human review and final release approval.
+- Human review is still required for visual accuracy, pacing, audio quality, and rights before release.
+- Passing technical QC does not replace human review and final release approval.

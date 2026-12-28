@@ -52,6 +52,22 @@ class VideoEditingTests(unittest.TestCase):
                     voiceover_manifest=voice, asset_paths=assets, output_dir=tmp,
                     approved_asset_ids={"a1"})
 
+    def test_rejects_invalid_cinematic_transition(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script, visual, voice, assets = fixtures(tmp)
+            with self.assertRaises(VideoEditingError):
+                FFmpegVideoEditor().render(approved_script=script, visual_plan=visual,
+                    voiceover_manifest=voice, asset_paths=assets, output_dir=tmp,
+                    approved_asset_ids={"a1"}, transition="wipe")
+
+    def test_rejects_missing_background_music(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script, visual, voice, assets = fixtures(tmp)
+            with self.assertRaises(VideoEditingError):
+                FFmpegVideoEditor().render(approved_script=script, visual_plan=visual,
+                    voiceover_manifest=voice, asset_paths=assets, output_dir=tmp,
+                    approved_asset_ids={"a1"}, background_music_path=Path(tmp) / "missing.wav")
+
     def test_builds_scene_level_captions(self):
         srt = FFmpegVideoEditor._srt([(0, 2.25, "Hello world.")])
         self.assertIn("00:00:00,000 --> 00:00:02,250", srt)
