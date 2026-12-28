@@ -23,7 +23,7 @@ Translate approved narration into a coherent, story-dependent visual treatment t
 7. Write a separate, detailed generation prompt for each AI image asset: subject, era, setting, composition, camera, lighting, palette, aspect ratio, style and continuity constraints. Avoid unnecessary duplicate images.
 8. Follow narrator-first production: one consistent narrator voice tells the complete story; visuals silently illustrate narration. Do not add character dialogue, separate character voices, cast lists or character sheets by default. Show people only when the story requires them.
 9. Map every factual visual assertion to exact script claim IDs. Atmosphere must not imply new facts.
-10. Plan framing, camera movement, transitions and phone-safe margins. Use hard cuts unless a supported alternative is explicitly requested.
+10. Plan framing, camera movement, transitions and phone-safe margins. Use only `none` or `slow_zoom` for camera_motion; slow_zoom is supported for still images only. Use hard cuts unless a supported alternative is explicitly requested.
 11. Record unique asset IDs, intended scenes, source type, actual source URL only when supplied, creator, attribution, rights status, prompt and restrictions.
 12. Flag unknown licensing, missing archival material, synthetic reconstructions and visual risks. Never label an asset rights-cleared without evidence.
 
