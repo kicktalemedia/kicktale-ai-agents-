@@ -64,6 +64,16 @@ class TimelineCompilerTests(unittest.TestCase):
         with self.assertRaises(TimelineCompilationError):
             compile_timeline(visual_plan=plan,voiceover_manifest=voice(),approved_asset_ids={"image-1"})
 
+    def test_allows_unknown_stock_rights_only_after_explicit_approval(self):
+        plan = base_plan()
+        plan["asset_manifest"][1]["rights_status"] = "unknown"
+        with self.assertRaises(TimelineCompilationError):
+            compile_timeline(visual_plan=plan, voiceover_manifest=voice(), approved_asset_ids={"image-1"})
+        result = compile_timeline(
+            visual_plan=plan, voiceover_manifest=voice(),
+            approved_asset_ids={"image-1", "video-1"})
+        self.assertEqual(result["shot_count"], 2)
+
     def test_rejects_shot_duration_mismatch(self):
         plan=base_plan(); plan["storyboard"][0]["shots"][1]["duration_seconds"]=2.5
         with self.assertRaises(TimelineCompilationError):
