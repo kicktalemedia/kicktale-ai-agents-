@@ -30,6 +30,12 @@ class VisualPlanningTests(unittest.TestCase):
  def test_rejects_unfactchecked_claim(self):
   data=output(); data["storyboard"][0]["shots"][0]["claim_ids"]=["unknown"]
   with self.assertRaises(AgentRuntimeError): VisualPlanningAgent._validate(data,SCRIPT,{"c1"})
+ def test_rejects_claim_from_another_script_scene(self):
+  data=output(); data["storyboard"][0]["shots"][0]["claim_ids"]=["c2"]
+  with self.assertRaises(AgentRuntimeError): VisualPlanningAgent._validate(data,SCRIPT,{"c1","c2"})
+ def test_rejects_asset_assigned_to_wrong_scene(self):
+  data=output(); data["asset_manifest"][0]["scene_ids"]=["other-scene"]
+  with self.assertRaises(AgentRuntimeError): VisualPlanningAgent._validate(data,SCRIPT,{"c1"})
  def test_rejects_invalid_duration_share_total(self):
   data=output(); data["storyboard"][0]["shots"][0]["duration_share"]=0.3
   with self.assertRaises(AgentRuntimeError): VisualPlanningAgent._validate(data,SCRIPT,{"c1"})
