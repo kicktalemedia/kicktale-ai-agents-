@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 from production_orchestrator.agent_runtime import AgentRuntime, AgentRuntimeError
 
-VISUAL_TYPES = {"archival", "licensed_stock", "ai_generated", "original_graphic", "map", "chart", "typography", "user_supplied", "motion_graphic"}
+VISUAL_TYPES = {"archival", "licensed_stock", "ai_generated", "ai_generated_image", "original_graphic", "map", "chart", "typography", "user_supplied", "motion_graphic"}
 RIGHTS = {"not_applicable", "verified", "permission_required", "unknown", "restricted"}
 
 
@@ -60,7 +60,7 @@ class VisualPlanningAgent:
                 "choose_source_type_per_shot_based_on_story_needs_not_a_fixed_template": True,
                 "ai_generated_video_is_not_available_yet_and_must_not_be_claimed_as_generated": True,
                 "archival_stock_and_user_supplied_media_require_real_source_and_rights_evidence": True,
-                "prefer distinct visual coverage_and purposeful shot progression rather than repetitive zooms": True,
+                "prefer_distinct_visual_coverage_and_purposeful_shot_progression_rather_than_repetitive_zooms": True,
             },
             "required_storyboard_shape": {
                 "scene_id": "exact script scene ID",
@@ -128,7 +128,7 @@ class VisualPlanningAgent:
                 raise AgentRuntimeError("Asset references a claim not cleared by Fact Checking.")
             if not isinstance(asset["creator"], str) or not isinstance(asset["attribution"], str):
                 raise AgentRuntimeError("Unknown creator/attribution must be empty strings, not invented.")
-            if asset["source_type"] == "ai_generated":
+            if asset["source_type"] in {"ai_generated", "ai_generated_image"}:
                 if not isinstance(asset.get("generation_prompt"), str) or not asset["generation_prompt"].strip():
                     raise AgentRuntimeError("AI-generated assets require a generation_prompt.")
                 if asset["rights_status"] == "verified":
