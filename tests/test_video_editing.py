@@ -73,6 +73,20 @@ class VideoEditingTests(unittest.TestCase):
         self.assertIn("00:00:00,000 --> 00:00:02,250", srt)
         self.assertIn("Hello world.", srt)
 
+    def test_wraps_long_captions_for_mobile_readability(self):
+        narration = "A long narration sentence that should wrap cleanly into readable subtitle lines on a vertical mobile screen."
+        srt = FFmpegVideoEditor._srt([(0, 4.0, narration)])
+        self.assertIn("A long narration sentence that should wrap", srt)
+        self.assertIn("vertical mobile screen.", srt)
+
+    def test_rejects_unknown_camera_motion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script, visual, voice, assets = fixtures(tmp)
+            with self.assertRaises(VideoEditingError):
+                FFmpegVideoEditor().render(approved_script=script, visual_plan=visual,
+                    voiceover_manifest=voice, asset_paths=assets, output_dir=tmp,
+                    approved_asset_ids={"a1"}, camera_motion="shake")
+
 
 if __name__ == "__main__":
     unittest.main()

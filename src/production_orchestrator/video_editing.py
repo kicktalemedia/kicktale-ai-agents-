@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -33,9 +34,12 @@ class FFmpegVideoEditor:
                width: int | None = None, height: int | None = None,
                transition: str = "fade", transition_seconds: float = 0.25,
                background_music_path: str | Path | None = None, music_volume: float = 0.16,
-               sound_effects: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+               sound_effects: list[dict[str, Any]] | None = None,
+               camera_motion: str = "slow_zoom") -> dict[str, Any]:
         if script_fingerprint(approved_script) != voiceover_manifest.get("script_sha256"):
             raise VideoEditingError("Voiceover was not generated from this exact approved script.")
+        if camera_motion not in {"none", "slow_zoom"}:
+            raise VideoEditingError("camera_motion must be none or slow_zoom.")
         if transition not in {"hard_cut", "fade"}:
             raise VideoEditingError("transition must be hard_cut or fade.")
         if transition_seconds < 0 or transition_seconds > 2:
@@ -138,7 +142,15 @@ class FFmpegVideoEditor:
                     visual_input = ["-loop", "1", "-framerate", "30", "-i", str(visual)]
                 else:
                     visual_input = ["-stream_loop", "-1", "-i", str(visual)]
-                video_filter = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1,fps=30"
+                if ext in self.IMAGE_EXTENSIONS and camera_motion == "slow_zoom":
+                    # A restrained 4% center zoom avoids abrupt movement and works with still images.
+                    video_filter = (f"scale={(round(width * 1.06 / 2) * 2)}:{(round(height * 1.06 / 2) * 2)}:"
+                        f"force_original_aspect_ratio=increase,crop={round(width * 1.06)}:{round(height * 1.06)},"
+                        f"setsar=1,zoompan=z='min(1+0.00035*on,1.04)':"
+                        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+                        f"d=1:s={width}x{height}:fps=30")
+                else:
+                    video_filter = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1,fps=30"
                 if transition == "fade" and transition_seconds > 0:
                     fade = min(transition_seconds, duration / 3)
                     video_filter += f",fade=t=in:st=0:d={fade:.3f},fade=t=out:st={max(0, duration-fade):.3f}:d={fade:.3f}"
@@ -202,11 +214,12 @@ class FFmpegVideoEditor:
             "script_sha256": voiceover_manifest["script_sha256"],
             "scene_count": len(scenes),
             "audio_tracks": {"narration": True, "background_music": music_path is not None, "sound_effect_count": len(resolved_effects)},
-            "render_settings": {"transition": transition, "transition_seconds": transition_seconds if transition == "fade" else 0},
+            "render_settings": {"transition": transition, "transition_seconds": transition_seconds if transition == "fade" else 0, "camera_motion": camera_motion},
             "limitations": [
                 "Scene transitions use fade-to/from-black, not overlapping cross-dissolves.",
                 "One visual asset per scene is still required.",
-                "Captions are scene-level timing blocks, not word-level subtitles.",
+                "Captions are scene-level timing blocks, not word-level subtitles; timing is not inferred from speech alignment.",
+                "The SRT file is external; players or editors must enable/import it for display.",
                 "A human must review the full video for visual accuracy, pacing, audio quality, and rights before release."
             ],
         }
@@ -253,5 +266,6 @@ class FFmpegVideoEditor:
             return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
         blocks = []
         for index, (start, end, text) in enumerate(timeline, start=1):
-            blocks.append(f"{index}\n{stamp(start)} --> {stamp(end)}\n{text.strip()}\n")
+            wrapped = textwrap.fill(" ".join(str(text).split()), width=42, break_long_words=False, break_on_hyphens=False)
+            blocks.append(f"{index}\n{stamp(start)} --> {stamp(end)}\n{wrapped}\n")
         return "\n".join(blocks) + ("\n" if blocks else "")
