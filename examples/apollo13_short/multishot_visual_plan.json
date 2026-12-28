@@ -18,7 +18,7 @@
           "visual_concept": "A vertical wide view of the Apollo command and service module with the lunar module attached, travelling through deep space; the Moon distant behind it. Show the spacecraft configuration accurately and communicate isolation without depicting an invented explosion.",
           "visual_type": "ai_generated",
           "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
-          "camera_motion": "slow_push_in",
+          "camera_motion": "slow_zoom",
           "transition_in": "hard_cut",
           "claim_ids": [
             "A13-C01",
@@ -32,7 +32,7 @@
           "visual_concept": "A closer view of the damaged service module and attached lunar module, emphasizing the serious mechanical failure and the lifeboat role.",
           "visual_type": "ai_generated",
           "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
-          "camera_motion": "restrained_detail_hold",
+          "camera_motion": "none",
           "transition_in": "hard_cut",
           "claim_ids": [
             "A13-C01",
@@ -55,7 +55,7 @@
           "visual_concept": "A cramped Apollo-era lunar module cabin with environmental-control equipment and hoses; atmosphere conveys pressure without fabricated instrument readouts.",
           "visual_type": "ai_generated",
           "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
-          "camera_motion": "slow_push_in",
+          "camera_motion": "slow_zoom",
           "transition_in": "hard_cut",
           "claim_ids": [
             "A13-C03"
@@ -68,7 +68,7 @@
           "visual_concept": "A close-up of the lithium-hydroxide filter equipment and airflow connections, making the limited filtration capacity the visual focus without inventing measurements.",
           "visual_type": "ai_generated",
           "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
-          "camera_motion": "restrained_detail_hold",
+          "camera_motion": "none",
           "transition_in": "hard_cut",
           "claim_ids": [
             "A13-C03"
@@ -90,7 +90,7 @@
           "visual_concept": "A clean isolated view of the square command-module lithium-hydroxide canister, with its shape unmistakable.",
           "visual_type": "ai_generated",
           "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
-          "camera_motion": "slow_push_in",
+          "camera_motion": "slow_zoom",
           "transition_in": "hard_cut",
           "claim_ids": [
             "A13-C04"
@@ -103,7 +103,7 @@
           "visual_concept": "A separate close-up of the lunar-module circular filter opening, clearly contrasting with the square canister shown in the previous shot.",
           "visual_type": "ai_generated",
           "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
-          "camera_motion": "restrained_detail_hold",
+          "camera_motion": "none",
           "transition_in": "hard_cut",
           "claim_ids": [
             "A13-C04"
@@ -125,7 +125,7 @@
           "visual_concept": "A restrained Mission Control engineering scene: a small group of engineers studying a practical spacecraft life-support problem, with no fabricated readable documents or displays.",
           "visual_type": "ai_generated",
           "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
-          "camera_motion": "slow_push_in",
+          "camera_motion": "slow_zoom",
           "transition_in": "hard_cut",
           "claim_ids": [
             "A13-C05"
@@ -138,7 +138,7 @@
           "visual_concept": "Inside the lunar module, show the square canister, plastic bag material, cardboard, tape and suit hose arranged into the improvised connection; no identifiable faces.",
           "visual_type": "ai_generated",
           "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
-          "camera_motion": "restrained_detail_hold",
+          "camera_motion": "none",
           "transition_in": "hard_cut",
           "claim_ids": [
             "A13-C05"
@@ -160,7 +160,7 @@
           "visual_concept": "The improvised filter adapter installed inside the lunar module, showing the practical solution in use without invented technical readings.",
           "visual_type": "ai_generated",
           "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
-          "camera_motion": "slow_push_in",
+          "camera_motion": "slow_zoom",
           "transition_in": "hard_cut",
           "claim_ids": [
             "A13-C06"
@@ -173,7 +173,7 @@
           "visual_concept": "An Apollo command module descending beneath three parachutes over the Pacific, conveying safe return rather than a Moon landing.",
           "visual_type": "ai_generated",
           "shot_composition": "Vertical 9:16; keep the main subject in the central phone-safe area.",
-          "camera_motion": "restrained_detail_hold",
+          "camera_motion": "none",
           "transition_in": "hard_cut",
           "claim_ids": [
             "A13-C06"
