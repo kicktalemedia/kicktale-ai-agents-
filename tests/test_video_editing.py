@@ -163,7 +163,8 @@ class VideoEditingTests(unittest.TestCase):
             self.assertEqual(result["width"], 180)
             self.assertEqual(result["height"], 320)
             self.assertAlmostEqual(result["duration_seconds"], 2.0, delta=0.15)
-            self.assertIn(narration, Path(result["captions_path"]).read_text(encoding="utf-8"))
+            caption_text = " ".join(Path(result["captions_path"]).read_text(encoding="utf-8").split())
+            self.assertIn(narration, caption_text)
             probe = subprocess.run([
                 "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
                 "-of", "csv=p=0", str(rendered)
