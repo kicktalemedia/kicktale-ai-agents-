@@ -127,7 +127,7 @@ class ElevenLabsTTSProviderTests(unittest.TestCase):
             "character_start_times_seconds": [i * 0.1 for i in range(len(text))],
             "character_end_times_seconds": [(i + 1) * 0.1 for i in range(len(text))],
         }
-        payload = {"audio_base64": base64.b64encode(b"\\x00\\x00" * 4410).decode("ascii"),
+        payload = {"audio_base64": base64.b64encode(bytes(8820)).decode("ascii"),
                    "alignment": alignment}
         with tempfile.TemporaryDirectory() as tmp:
             with patch(
@@ -143,7 +143,7 @@ class ElevenLabsTTSProviderTests(unittest.TestCase):
 
     def test_timestamped_synthesis_rejects_misaligned_text(self):
         import base64
-        payload = {"audio_base64": base64.b64encode(b"\\x00\\x00" * 10).decode("ascii"),
+        payload = {"audio_base64": base64.b64encode(bytes(20)).decode("ascii"),
                    "alignment": {"characters": ["N", "o"], "character_start_times_seconds": [0, 0.1],
                                  "character_end_times_seconds": [0.1, 0.2]}}
         with patch(
