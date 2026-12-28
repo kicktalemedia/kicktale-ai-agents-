@@ -406,12 +406,19 @@ class FFmpegVideoEditor:
             segment_paths = []
             for index, (shot, visual, extension) in enumerate(resolved_shots, start=1):
                 duration = float(shot["duration_seconds"])
+                shot_motion = shot.get("camera_motion")
+                if shot_motion is None:
+                    shot_motion = camera_motion if extension in self.IMAGE_EXTENSIONS else "none"
+                if shot_motion not in {"none", "slow_zoom"}:
+                    raise VideoEditingError("Unsupported camera motion for shot " + str(shot.get("shot_id")) + ".")
+                if extension in self.VIDEO_EXTENSIONS and shot_motion != "none":
+                    raise VideoEditingError("Source video shots must use camera_motion=none; motion is already in the source clip.")
                 segment = work_dir / f"shot-{index:04d}.mp4"
                 if extension in self.IMAGE_EXTENSIONS:
                     input_args = ["-loop", "1", "-framerate", "30", "-i", str(visual)]
                 else:
                     input_args = ["-i", str(visual)]
-                if extension in self.IMAGE_EXTENSIONS and camera_motion == "slow_zoom":
+                if extension in self.IMAGE_EXTENSIONS and shot_motion == "slow_zoom":
                     zoom_width = round(width * 1.06 / 2) * 2
                     zoom_height = round(height * 1.06 / 2) * 2
                     video_filter = (
