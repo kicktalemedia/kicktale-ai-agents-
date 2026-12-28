@@ -42,8 +42,8 @@ The result contains `asset_paths` keyed by the visual-plan asset IDs. Pass those
 ## Guardrails and current limitations
 
 - Only assets explicitly marked `ai_generated` are generated. Archival, licensed-stock, user-supplied, maps, charts and original graphics must be supplied separately.
-- Every scene must currently reference exactly one asset because that is the supported renderer contract.
+- The current multi-shot branch supports ordered shots within a scene. Each shot references one asset ID; the generator resolves all referenced shot assets and the renderer compiles their durations against the recorded narration. Legacy one-asset-per-scene storyboards remain supported.
 - The generator uses each asset's own visual prompt and the plan's global style/aspect ratio. It follows narrator-first direction: one narrator tells the story, while images silently illustrate the narration. It does not create character dialogue, character voices, cast lists or character sheets by default. People are included only when the story requires them; no character is mandatory in every scene. Visual identity consistency across independently generated images is not guaranteed.
 - AI assets keep their rights status unverified and require human rights review. The generated image must not be represented as authentic archival footage.
 - A generation manifest records the model, file hash, prompt hash, scenes and review requirement. A retry reuses a file only when both its prompt hash and content hash still match, avoiding duplicate requests.
-- This is image generation, not stock-footage search or animated video generation.
+- This is still-image generation, not stock-footage search or AI text-to-video/image-to-video generation. Existing supplied video clips can be used by the multi-shot renderer, but KICKTALE does not yet discover, license, or generate those clips automatically.
