@@ -138,6 +138,7 @@ class VisualPlanningAgent:
                     raise AgentRuntimeError("Verified external media requires its actual source_url.")
 
         seen_shots = set()
+        used_assets = set()
         for index, scene_plan in enumerate(storyboard):
             original = scenes[index]
             if not isinstance(scene_plan, dict):
@@ -154,6 +155,10 @@ class VisualPlanningAgent:
                 ids = scene_plan.get("asset_ids")
                 if not isinstance(ids, list) or len(ids) != 1 or ids[0] not in by_id:
                     raise AgentRuntimeError("Legacy storyboard scenes must reference exactly one known asset.")
+                aid = ids[0]
+                if original["scene_id"] not in by_id[aid]["scene_ids"]:
+                    raise AgentRuntimeError("Legacy scene asset is not assigned to its storyboard scene.")
+                used_assets.add(aid)
                 continue
             if not isinstance(shots, list) or not shots:
                 raise AgentRuntimeError("Every scene must contain at least one shot.")
@@ -167,6 +172,7 @@ class VisualPlanningAgent:
                 seen_shots.add(sid)
                 if not isinstance(aid, str) or aid not in by_id:
                     raise AgentRuntimeError(f"Shot {sid} references an asset missing from asset_manifest.")
+                used_assets.add(aid)
                 if isinstance(share, bool) or not isinstance(share, (int, float)) or share <= 0:
                     raise AgentRuntimeError(f"Shot {sid} needs a positive duration_share.")
                 shares += share
@@ -176,9 +182,16 @@ class VisualPlanningAgent:
                 if shot["visual_type"] not in VISUAL_TYPES:
                     raise AgentRuntimeError("Storyboard shot visual_type is invalid.")
                 refs = shot.get("claim_ids")
-                if not isinstance(refs, list) or not all(isinstance(x, str) for x in refs) or not set(refs).issubset(allowed_claims):
-                    raise AgentRuntimeError("Shot claim_ids must contain only fact-checked claim IDs.")
+                scene_claims = set(original.get("claim_ids", []))
+                if (not isinstance(refs, list) or not all(isinstance(x, str) for x in refs)
+                        or not set(refs).issubset(allowed_claims)
+                        or not set(refs).issubset(scene_claims)):
+                    raise AgentRuntimeError("Shot claim_ids must be fact-checked and belong to its script scene.")
                 asset = by_id[aid]
+                if original["scene_id"] not in asset["scene_ids"]:
+                    raise AgentRuntimeError("Shot asset is not assigned to its storyboard scene.")
+                if not set(refs).issubset(set(asset["claim_ids"])):
+                    raise AgentRuntimeError("Shot claim_ids must be included in the referenced asset claim_ids.")
                 if shot["visual_type"] != asset["source_type"]:
                     raise AgentRuntimeError("Shot visual_type must match its referenced asset source_type.")
                 if asset["source_type"] == "ai_generated_video":
@@ -189,3 +202,5 @@ class VisualPlanningAgent:
         scene_ids = {s.get("scene_id") for s in scenes}
         if any(not set(a["scene_ids"]).issubset(scene_ids) for a in assets):
             raise AgentRuntimeError("Asset manifest references an unknown script scene.")
+        if used_assets != set(by_id):
+            raise AgentRuntimeError("Every asset manifest entry must be referenced by at least one storyboard shot.")
