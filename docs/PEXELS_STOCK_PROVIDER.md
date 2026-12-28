@@ -1,35 +1,30 @@
-# Smarter Pexels stock-video selection
+# KICKTALE stock-footage preview and selection
 
-KICKTALE can search up to 20 Pexels video results for each planned stock shot and rank usable MP4 files before downloading one.
+A local Streamlit review screen lets an operator preview several Pexels clips for a shot and explicitly choose one before downloading. Search does not download any video. Only the selected candidate is downloaded.
 
-## How candidate ranking works
+## Install the optional review UI
 
-The selector evaluates available video files using:
-- Keyword overlap between the shot-specific search query and Pexels result tags/description.
-- Aspect-ratio fit for the requested 9:16, 16:9, or 1:1 output (the closest output shape takes priority over keyword overlap).
-- Difference from an optional target shot duration.
-- HD/SD quality and pixel resolution.
-- Pexels search position as a relevance fallback when metadata is sparse.
-
-The selected candidate's video ID, source page, creator, duration, resolution, and selection diagnostics are retained in the visual-generation manifest. The target duration can be supplied on a stock asset as `target_duration_seconds`; otherwise duration does not affect ranking.
-
-This is deterministic metadata-based ranking, not AI visual understanding. KICKTALE does not inspect the actual frames or guarantee that a clip depicts every detail of the shot. A human should preview the selected clip before approving it.
-
-## Configuration and rights review
-
-Set the API key locally; never commit it:
+From the repository root in PowerShell:
 
 ```powershell
+..venv-piperScriptspython.exe -m pip install -e ".[review]"
 $env:PEXELS_API_KEY = "YOUR_PEXELS_API_KEY"
+streamlit run src/production_orchestrator/stock_review_app.py
 ```
 
-Inject `PexelsStockVideoProvider.from_env()` as `stock_asset_provider` in the pipeline runner. No API request is made until visual asset generation explicitly calls the provider.
+The app opens in your browser. Enter a shot-specific search query, choose the output ratio and target duration, then click **Search Pexels**. Preview the candidate clips, select one, and click **Download selected clip**.
 
-Downloaded assets remain `rights_status: unknown`. The source, creator, attribution, and Pexels license reference are recorded, but a reviewer must check the current license and intended use and approve the exact file hash before rendering.
+The downloaded MP4 and a `.selection.json` sidecar are saved in the chosen output folder (default: `artifacts/stock-review`). The sidecar records the selected video ID, creator, source page, attribution, license reference, selection diagnostics, and alternative candidate details. It does not include the API key.
 
-## Current limits
+## Programmatic API
 
-- MP4 stock video only; no AI video generation, music, or sound effects.
-- Ranking uses search metadata and technical properties, not frame-by-frame visual analysis.
-- The pipeline downloads one selected candidate; a human preview/alternate-selection interface is not yet implemented.
-- Automated tests mock Pexels responses and do not require an API key or make live downloads.
+- `search_candidates(query=..., aspect_ratio=..., target_duration_seconds=..., limit=...)` returns ranked preview metadata and makes no video download.
+- `download_candidate(candidate=..., query=..., output_path=...)` downloads only the candidate passed by the reviewer.
+- Existing `search_and_download(...)` remains available for compatibility and automatically downloads the top-ranked result; use the review app when human visual selection is required.
+
+## Rights and limitations
+
+- The downloaded asset remains `rights_status: unknown`. The reviewer must check the current Pexels license and intended use, then complete KICKTALE's existing exact-file-hash asset-intake approval before rendering.
+- Ranking uses metadata and technical fit. The human reviewer must watch the preview; KICKTALE does not claim AI-level visual understanding.
+- This is a local operator tool, not yet a hosted multi-user dashboard or integrated per-shot pipeline approval page.
+- Tests use mocked Pexels responses. No live API call or real stock download is required for tests.
