@@ -52,6 +52,8 @@ class VisualPlanningAgent:
                 "never_invent_asset_urls_creators_or_license_evidence": True,
                 "unknown_rights_must_be_flagged_not_assumed_cleared": True,
                 "include_generation_prompts_for_ai_assets": True,
+                "for_licensed_stock_assets_include_a_specific_search_query": True,
+                "stock_search_queries_must_describe_the_actual_shot_not_generic_topic_keywords": True,
                 "normally_create_two_to_four_ordered_shots_per_scene": True,
                 "use_one_shot_only_when_a_deliberate_static_visual_is_best": True,
                 "each_shot_must_reference_one_asset_id": True,
@@ -77,7 +79,10 @@ class VisualPlanningAgent:
                     "camera_motion": "none or slow_zoom (slow_zoom applies to still images only)",
                     "transition_in": "hard_cut or a supported transition",
                     "claim_ids": ["only claims visually represented"]
-                }]
+                }],
+                "asset_manifest_optional_fields": {
+                    "search_query": "required for licensed_stock assets; a concise, concrete Pexels search phrase"
+                }
             }
         }
         result = self.runtime.run("visual-planning", handoff, context)
