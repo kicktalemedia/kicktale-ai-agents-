@@ -94,6 +94,110 @@ class VideoEditingTests(unittest.TestCase):
             self.assertIn("video", probe.stdout)
             self.assertIn("audio", probe.stdout)
 
+    def test_renders_mixed_multi_shot_video_with_continuous_narration(self):
+        import shutil
+        import subprocess
+        import wave
+
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("FFmpeg and FFprobe are required for the multi-shot render test.")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "still.png"
+            image_result = subprocess.run([
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=navy:s=180x320",
+                "-frames:v", "1", str(image)
+            ], capture_output=True, text=True, check=False)
+            self.assertEqual(image_result.returncode, 0, image_result.stderr)
+
+            clip = root / "short-clip.mp4"
+            clip_result = subprocess.run([
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=darkred:s=180x320:r=30",
+                "-t", "0.5", "-pix_fmt", "yuv420p", str(clip)
+            ], capture_output=True, text=True, check=False)
+            self.assertEqual(clip_result.returncode, 0, clip_result.stderr)
+
+            audio = root / "narration.wav"
+            with wave.open(str(audio), "wb") as wav:
+                wav.setnchannels(1)
+                wav.setsampwidth(2)
+                wav.setframerate(44100)
+                wav.writeframes(bytes(44100 * 2 * 2))
+
+            narration = "The camera changes while narration continues."
+            script = {"scenes": [{"scene_id": "s1", "narration": narration}]}
+            visual = {
+                "aspect_ratio": "9:16",
+                "storyboard": [{
+                    "scene_id": "s1", "narration": narration,
+                    "shots": [
+                        {"shot_id": "s1-a", "asset_id": "a1", "duration_seconds": 1.0,
+                         "visual_type": "still"},
+                        {"shot_id": "s1-b", "asset_id": "a2", "duration_seconds": 1.0,
+                         "visual_type": "video", "camera_motion": "source_video"},
+                    ],
+                }],
+                "asset_manifest": [
+                    {"asset_id": "a1", "source_type": "ai_generated_image",
+                     "rights_status": "unknown"},
+                    {"asset_id": "a2", "source_type": "licensed_stock",
+                     "rights_status": "verified"},
+                ],
+            }
+            voice = {"script_sha256": script_fingerprint(script), "scene_audio": [
+                {"scene_id": "s1", "audio_path": str(audio), "duration_seconds": 2.0}
+            ]}
+            result = FFmpegVideoEditor(timeout_seconds=120).render_multishot(
+                approved_script=script, visual_plan=visual,
+                voiceover_manifest=voice, asset_paths={"a1": image, "a2": clip},
+                output_dir=root / "render", approved_asset_ids={"a1"},
+                width=180, height=320, camera_motion="none",
+            )
+            rendered = Path(result["video_path"])
+            self.assertTrue(rendered.is_file())
+            self.assertGreater(rendered.stat().st_size, 0)
+            self.assertEqual(result["shot_count"], 2)
+            self.assertEqual(result["width"], 180)
+            self.assertEqual(result["height"], 320)
+            self.assertAlmostEqual(result["duration_seconds"], 2.0, delta=0.15)
+            self.assertIn(narration, Path(result["captions_path"]).read_text(encoding="utf-8"))
+            probe = subprocess.run([
+                "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                "-of", "csv=p=0", str(rendered)
+            ], capture_output=True, text=True, check=False)
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+            self.assertIn("video", probe.stdout)
+            self.assertIn("audio", probe.stdout)
+
+    def test_multishot_render_rejects_unapproved_ai_asset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "still.png"
+            image.write_bytes(b"image")
+            audio = root / "narration.wav"
+            audio.write_bytes(b"audio")
+            narration = "Approved words."
+            script = {"scenes": [{"scene_id": "s1", "narration": narration}]}
+            visual = {
+                "storyboard": [{"scene_id": "s1", "narration": narration,
+                    "shots": [{"shot_id": "shot-1", "asset_id": "a1",
+                               "duration_seconds": 1.0}]}],
+                "asset_manifest": [{"asset_id": "a1", "source_type": "ai_generated_image",
+                    "rights_status": "unknown"}],
+            }
+            voice = {"script_sha256": script_fingerprint(script), "scene_audio": [
+                {"scene_id": "s1", "audio_path": str(audio), "duration_seconds": 1.0}
+            ]}
+            with self.assertRaises(VideoEditingError):
+                FFmpegVideoEditor().render_multishot(
+                    approved_script=script, visual_plan=visual,
+                    voiceover_manifest=voice, asset_paths={"a1": image},
+                    output_dir=root / "render",
+                )
+
     def test_requires_explicit_approval_for_ai_asset(self):
         with tempfile.TemporaryDirectory() as tmp:
             script, visual, voice, assets = fixtures(tmp)
