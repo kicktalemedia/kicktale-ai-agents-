@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 from production_orchestrator.providers.gemini_image import ImageGenerationError
+from production_orchestrator.providers.pexels_stock import StockMediaError
 
 
 class VisualAssetGenerationError(RuntimeError):
@@ -13,10 +14,15 @@ class VisualAssetGenerationError(RuntimeError):
 
 class VisualAssetGenerator:
     """Generate only explicitly requested AI images; other media stays operator-supplied."""
-    def __init__(self, provider):
-        if provider is None or not callable(getattr(provider, "generate", None)):
-            raise ValueError("A configured image provider with generate() is required.")
+    def __init__(self, provider=None, *, stock_provider=None):
+        if provider is None and stock_provider is None:
+            raise ValueError("Configure at least one explicit visual provider.")
+        if provider is not None and not callable(getattr(provider, "generate", None)):
+            raise ValueError("The image provider must expose generate().")
+        if stock_provider is not None and not callable(getattr(stock_provider, "search_and_download", None)):
+            raise ValueError("The stock provider must expose search_and_download().")
         self.provider = provider
+        self.stock_provider = stock_provider
 
     def generate(self, *, visual_plan: dict[str, Any], output_dir: str | Path,
                  supplied_asset_paths: dict[str, str | Path] | None = None) -> dict:
@@ -71,6 +77,8 @@ class VisualAssetGenerator:
         for aid, asset in by_id.items():
             source = asset.get("source_type")
             if source in {"ai_generated", "ai_generated_image"}:
+                if self.provider is None:
+                    raise VisualAssetGenerationError(f"No image-generation provider is configured for {aid}.")
                 prompt = asset.get("generation_prompt")
                 if not isinstance(prompt, str) or not prompt.strip():
                     raise VisualAssetGenerationError(f"AI image asset {aid} has no generation prompt.")
@@ -78,10 +86,14 @@ class VisualAssetGenerator:
                     raise VisualAssetGenerationError(f"AI asset {aid} must retain a reviewable rights status.")
             elif source == "ai_generated_video":
                 raise VisualAssetGenerationError("AI video generation is not implemented; supply video media manually using an operator-supported source type.")
+            elif source == "licensed_stock" and self.stock_provider is not None and aid not in supplied:
+                query = asset.get("search_query")
+                if not isinstance(query, str) or not query.strip():
+                    raise VisualAssetGenerationError(f"Stock asset {aid} needs a specific search_query.")
             else:
                 raw = supplied.get(aid)
                 if not isinstance(raw, (str, Path)) or not str(raw).strip():
-                    raise VisualAssetGenerationError(f"Non-AI asset {aid} must be supplied by the operator.")
+                    raise VisualAssetGenerationError(f"Non-AI asset {aid} must be supplied or have an enabled matching provider.")
                 path = Path(raw).expanduser().resolve()
                 if not path.is_file() or path.stat().st_size <= 0:
                     raise VisualAssetGenerationError(f"Supplied asset file is missing or empty: {aid}.")
@@ -102,6 +114,50 @@ class VisualAssetGenerator:
         for aid, asset in by_id.items():
             source = asset.get("source_type")
             if source not in {"ai_generated", "ai_generated_image"}:
+                if source == "licensed_stock" and aid not in supplied and self.stock_provider is not None:
+                    query = asset["search_query"].strip()
+                    query_hash = hashlib.sha256(query.encode("utf-8")).hexdigest()
+                    old = previous.get(aid, {}) if isinstance(previous, dict) else {}
+                    old_path = Path(old.get("path", "")) if isinstance(old, dict) and old.get("path") else None
+                    if old_path and old.get("query_sha256") == query_hash and old_path.is_file():
+                        if self._sha256(old_path) == old.get("sha256"):
+                            paths[aid], records[aid] = str(old_path), old
+                            continue
+                    try:
+                        downloaded = self.stock_provider.search_and_download(
+                            query=query, output_path=destination / f"{aid}.mp4",
+                            aspect_ratio=visual_plan.get("aspect_ratio", "9:16"))
+                    except StockMediaError as exc:
+                        raise VisualAssetGenerationError(f"Stock sourcing failed for {aid}: {exc}") from exc
+                    path = Path(downloaded.get("path", "")).expanduser().resolve()
+                    if not path.is_file() or path.stat().st_size <= 0:
+                        raise VisualAssetGenerationError(f"Stock provider did not create a file for {aid}.")
+                    asset.update({
+                        "source_url": downloaded.get("source_url", ""),
+                        "creator": downloaded.get("creator", ""),
+                        "attribution": downloaded.get("attribution", ""),
+                        "rights_status": "unknown",
+                        "rights_evidence": downloaded.get("rights_evidence", ""),
+                        "license_url": downloaded.get("license_url", ""),
+                    })
+                    record = {
+                        "asset_id": aid, "source_type": source, "path": str(path),
+                        "provider": downloaded.get("provider", "unknown"),
+                        "source_url": downloaded.get("source_url", ""),
+                        "creator": downloaded.get("creator", ""),
+                        "creator_url": downloaded.get("creator_url", ""),
+                        "attribution": downloaded.get("attribution", ""),
+                        "license_url": downloaded.get("license_url", ""),
+                        "rights_status": "unknown",
+                        "rights_evidence": downloaded.get("rights_evidence", ""),
+                        "human_rights_review_required": True,
+                        "query": query, "query_sha256": query_hash,
+                        "sha256": self._sha256(path), "size_bytes": path.stat().st_size,
+                        "scene_ids": sorted(scene_usage.get(aid, set())),
+                        "generated": False, "downloaded": True,
+                    }
+                    paths[aid], records[aid] = str(path), record
+                    continue
                 paths[aid] = str(Path(supplied[aid]).expanduser().resolve())
                 records[aid] = {"source_type": source, "path": paths[aid], "generated": False,
                                 "scene_ids": sorted(scene_usage.get(aid, set()))}
