@@ -96,6 +96,31 @@ class PipelineTests(unittest.TestCase):
   self.assertTrue(editor.called)
   self.assertEqual(result["outputs"]["VIDEO_EDIT"]["shot_count"],2)
 
+ def test_unified_dispatcher_stops_at_script_human_approval(self):
+  job=self.o.get_job("job_pipeline_01")
+  script={"working_title":"Review me","scenes":[{"scene_id":"scene-1","narration":"Approved narration."}]}
+  job["current_stage"]="SCRIPT_REVIEW"
+  job["pipeline_outputs"]={"SCRIPT":{"structured_output":script}}
+  self.o.store.save(job)
+  result=self.runner().advance_to_next_gate("job_pipeline_01")
+  self.assertEqual(result["status"],"awaiting_approval")
+  self.assertTrue(result["awaiting_human_script_review"])
+  self.assertEqual(self.o.get_job("job_pipeline_01")["current_stage"],"SCRIPT_REVIEW")
+
+ def test_unified_dispatcher_does_not_generate_media_without_provider(self):
+  job=self.o.get_job("job_pipeline_01")
+  job["current_stage"]="VIDEO_EDIT"
+  job["pipeline_outputs"]={
+   "APPROVED_SCRIPT":{"scenes":[{"scene_id":"scene-1","narration":"Approved narration."}]},
+   "VISUAL_PLAN":{"structured_output":{"storyboard":[],"asset_manifest":[]}},
+   "VOICEOVER":{"scene_audio":[]},
+  }
+  self.o.store.save(job)
+  result=self.runner().advance_to_next_gate("job_pipeline_01")
+  self.assertEqual(result["status"],"needs_input")
+  self.assertTrue(result["awaiting_asset_files"])
+  self.assertEqual(self.o.get_job("job_pipeline_01")["current_stage"],"VIDEO_EDIT")
+
  def test_requires_sources_before_research(self):
   r=self.runner().run("job_pipeline_01"); self.assertEqual(r["status"],"needs_input"); self.assertEqual(r["current_stage"],"RESEARCH")
  def test_reject_all_does_not_advance(self):
