@@ -58,6 +58,7 @@ class VisualPlanningAgent:
                 "each_shot_duration_share_must_be_positive_and_scene_shares_must_sum_to_one": True,
                 "duration_shares_are_proportions_not_seconds_and_will_be_scaled_to_recorded_voiceover": True,
                 "choose_source_type_per_shot_based_on_story_needs_not_a_fixed_template": True,
+                "supported_camera_motion_values": ["none", "slow_zoom"],
                 "ai_generated_video_is_not_available_yet_and_must_not_be_claimed_as_generated": True,
                 "archival_stock_and_user_supplied_media_require_real_source_and_rights_evidence": True,
                 "prefer_distinct_visual_coverage_and_purposeful_shot_progression_rather_than_repetitive_zooms": True,
@@ -73,7 +74,7 @@ class VisualPlanningAgent:
                     "visual_concept": "what the viewer sees",
                     "visual_type": "matching asset source type",
                     "shot_composition": "framing and subject placement",
-                    "camera_motion": "intentional motion or none",
+                    "camera_motion": "none or slow_zoom (slow_zoom applies to still images only)",
                     "transition_in": "hard_cut or a supported transition",
                     "claim_ids": ["only claims visually represented"]
                 }]
@@ -181,6 +182,8 @@ class VisualPlanningAgent:
                         raise AgentRuntimeError(f"Shot {sid} {key} must be non-empty.")
                 if shot["visual_type"] not in VISUAL_TYPES:
                     raise AgentRuntimeError("Storyboard shot visual_type is invalid.")
+                if shot["camera_motion"] not in {"none", "slow_zoom"}:
+                    raise AgentRuntimeError("Shot camera_motion must be none or slow_zoom.")
                 refs = shot.get("claim_ids")
                 scene_claims = set(original.get("claim_ids", []))
                 if (not isinstance(refs, list) or not all(isinstance(x, str) for x in refs)
