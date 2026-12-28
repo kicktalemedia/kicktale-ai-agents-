@@ -38,7 +38,7 @@ A scene keeps its approved narration and claim references, and may contain an or
 }
 \`\`\`
 
-The shot durations in a scene must add up to its voiceover duration (within 0.08 seconds by default). This avoids ambiguous scene-relative versus global timestamps.
+Shots may specify either explicit `duration_seconds` (which must add up to the scene voiceover duration within 0.08 seconds) or proportional `duration_share` values (which must sum to 1.0). Shares are scaled to the actual recorded voiceover duration after TTS, so the planner can make editorial timing decisions before narration audio exists. A scene cannot mix the two modes.
 
 ## Deterministic output
 
