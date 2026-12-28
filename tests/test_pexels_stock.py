@@ -26,7 +26,7 @@ class PexelsStockProviderTests(unittest.TestCase):
                 ]
             }]
         }
-        responses = [FakeResponse(json.dumps(search_data).encode()), FakeResponse(b"\\x00\\x00\\x00\\x18ftypmp42fake")]
+        responses = [FakeResponse(json.dumps(search_data).encode()), FakeResponse(bytes([0, 0, 0, 24]) + b"ftypmp42fake")]
         with patch("production_orchestrator.providers.pexels_stock.urlopen", side_effect=responses) as mocked:
             with tempfile.TemporaryDirectory() as tmp:
                 result = PexelsStockVideoProvider(api_key="test-key").search_and_download(
