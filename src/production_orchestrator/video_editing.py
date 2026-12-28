@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from production_orchestrator.voiceover import script_fingerprint
+from production_orchestrator.captions import build_phrase_cues, format_srt
 
 
 class VideoEditingError(RuntimeError):
@@ -35,7 +36,8 @@ class FFmpegVideoEditor:
                transition: str = "fade", transition_seconds: float = 0.25,
                background_music_path: str | Path | None = None, music_volume: float = 0.16,
                sound_effects: list[dict[str, Any]] | None = None,
-               camera_motion: str = "slow_zoom") -> dict[str, Any]:
+               camera_motion: str = "slow_zoom", burn_captions: bool = False,
+               caption_font_size: int = 22, caption_margin_vertical: int = 150) -> dict[str, Any]:
         if script_fingerprint(approved_script) != voiceover_manifest.get("script_sha256"):
             raise VideoEditingError("Voiceover was not generated from this exact approved script.")
         if camera_motion not in {"none", "slow_zoom"}:
@@ -44,6 +46,12 @@ class FFmpegVideoEditor:
             raise VideoEditingError("transition must be hard_cut or fade.")
         if transition_seconds < 0 or transition_seconds > 2:
             raise VideoEditingError("transition_seconds must be between 0 and 2.")
+        if not isinstance(burn_captions, bool):
+            raise VideoEditingError("burn_captions must be a boolean.")
+        if isinstance(caption_font_size, bool) or not isinstance(caption_font_size, int) or not 16 <= caption_font_size <= 48:
+            raise VideoEditingError("caption_font_size must be an integer from 16 to 48.")
+        if isinstance(caption_margin_vertical, bool) or not isinstance(caption_margin_vertical, int) or not 40 <= caption_margin_vertical <= 500:
+            raise VideoEditingError("caption_margin_vertical must be an integer from 40 to 500.")
         if not 0 <= music_volume <= 1:
             raise VideoEditingError("music_volume must be between 0 and 1.")
         scenes = approved_script.get("scenes")
@@ -132,10 +140,20 @@ class FFmpegVideoEditor:
         captions_path = destination / "captions.srt"
         timeline = []
         cursor = 0.0
+        all_aligned = True
         for shot, _, _, duration, _ in resolved:
-            timeline.append((cursor, cursor + duration, shot.get("narration", "")))
+            voice = voice_by_scene[shot["scene_id"]]
+            alignment = voice.get("alignment")
+            if isinstance(alignment, dict):
+                try:
+                    timeline.extend(build_phrase_cues(shot.get("narration", ""), alignment, offset=cursor))
+                except ValueError as exc:
+                    raise VideoEditingError(f"Invalid speech alignment for scene {shot['scene_id']}: {exc}") from exc
+            else:
+                all_aligned = False
+                timeline.append((cursor, cursor + duration, shot.get("narration", "")))
             cursor += duration
-        captions_path.write_text(self._srt(timeline), encoding="utf-8")
+        captions_path.write_text(format_srt(timeline), encoding="utf-8")
 
         with tempfile.TemporaryDirectory(prefix="video-edit-", dir=str(destination)) as work:
             work_dir = Path(work)
@@ -232,6 +250,23 @@ class FFmpegVideoEditor:
                     raise VideoEditingError("FFmpeg did not create the audio-mixed video.")
                 mixed_video.replace(output_video)
 
+            if burn_captions:
+                burned_video = work_dir / "captions-burned.mp4"
+                subtitle_path = str(captions_path.resolve()).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+                subtitle_filter = (
+                    f"subtitles='{subtitle_path}':force_style='FontName=Arial,FontSize={caption_font_size},"
+                    f"Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
+                    f"BorderStyle=1,Outline=3,Shadow=1,Alignment=2,MarginV={caption_margin_vertical}'"
+                )
+                self._run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                    "-i", str(output_video), "-vf", subtitle_filter, "-c:v", "libx264",
+                    "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                    "-c:a", "copy", "-movflags", "+faststart", str(burned_video)],
+                    "FFmpeg could not burn captions. Use an FFmpeg build with the subtitles/libass filter.")
+                if not burned_video.is_file() or burned_video.stat().st_size == 0:
+                    raise VideoEditingError("FFmpeg did not create the captioned MP4.")
+                burned_video.replace(output_video)
+
         if not output_video.is_file() or output_video.stat().st_size == 0:
             raise VideoEditingError("Final MP4 was not created.")
         probe = self._probe(output_video)
@@ -246,12 +281,12 @@ class FFmpegVideoEditor:
             "script_sha256": voiceover_manifest["script_sha256"],
             "scene_count": len(scenes),
             "audio_tracks": {"narration": True, "background_music": music_path is not None, "sound_effect_count": len(resolved_effects)},
-            "render_settings": {"transition": transition, "transition_seconds": transition_seconds if transition in {"fade", "cross_dissolve"} else 0, "camera_motion": camera_motion},
+            "render_settings": {"transition": transition, "transition_seconds": transition_seconds if transition in {"fade", "cross_dissolve"} else 0, "camera_motion": camera_motion, "burn_captions": burn_captions, "caption_timing": "character_aligned" if all_aligned else "scene_level_or_mixed"},
             "limitations": [
                 "Cross-dissolves overlap visuals while keeping scene narration audio concatenated in order.",
                 "One visual asset per scene is still required.",
-                "Captions are scene-level timing blocks, not word-level subtitles; timing is not inferred from speech alignment.",
-                "The SRT file is external; players or editors must enable/import it for display.",
+                "Character-level timing is available from providers that return alignment; other providers retain scene-level timing.",
+                "The SRT sidecar is always exported; burned-in captions are optional and require FFmpeg with libass.",
                 "A human must review the full video for visual accuracy, pacing, audio quality, and rights before release."
             ],
         }
