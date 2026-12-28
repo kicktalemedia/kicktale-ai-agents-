@@ -62,8 +62,8 @@ class VisualAssetGeneratorTests(unittest.TestCase):
     def test_downloads_stock_video_with_provenance_and_pending_rights_review(self):
         class FakeStockProvider:
             def __init__(self): self.calls=[]
-            def search_and_download(self, *, query, output_path, aspect_ratio):
-                self.calls.append((query, aspect_ratio))
+            def search_and_download(self, *, query, output_path, aspect_ratio, target_duration_seconds=None):
+                self.calls.append((query, aspect_ratio, target_duration_seconds))
                 path=Path(output_path); path.parent.mkdir(parents=True,exist_ok=True); path.write_bytes(b"fake-stock-video")
                 return {"path":str(path),"provider":"pexels","source_url":"https://www.pexels.com/video/example/",
                     "creator":"Example Creator","creator_url":"https://www.pexels.com/@example/",
@@ -73,7 +73,7 @@ class VisualAssetGeneratorTests(unittest.TestCase):
         visual=plan()
         visual["asset_manifest"]=[{"asset_id":"asset-1","source_type":"licensed_stock",
             "rights_status":"unknown","search_query":"cinematic medieval city aerial at dusk",
-            "scene_ids":["scene-1"],"creator":"","attribution":"","restrictions":[],"claim_ids":[]}]
+            "target_duration_seconds":6.5,"scene_ids":["scene-1"],"creator":"","attribution":"","restrictions":[],"claim_ids":[]}]
         visual["storyboard"]=[{"scene_id":"scene-1","asset_ids":["asset-1"]}]
         stock=FakeStockProvider()
         with tempfile.TemporaryDirectory() as tmp:
@@ -84,7 +84,7 @@ class VisualAssetGeneratorTests(unittest.TestCase):
             self.assertEqual(record["rights_status"],"unknown")
             self.assertTrue(record["human_rights_review_required"])
             self.assertEqual(visual["asset_manifest"][0]["source_url"],"https://www.pexels.com/video/example/")
-            self.assertEqual(stock.calls,[("cinematic medieval city aerial at dusk","9:16")])
+            self.assertEqual(stock.calls,[("cinematic medieval city aerial at dusk","9:16",6.5)])
 
     def test_rejects_verified_ai_asset(self):
         visual=plan(); visual["asset_manifest"][0]["rights_status"]="verified"
