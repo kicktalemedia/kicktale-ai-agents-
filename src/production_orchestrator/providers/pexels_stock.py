@@ -81,10 +81,8 @@ class PexelsStockVideoProvider:
             raise StockMediaError(f"Pexels video download failed: {type(exc).__name__}.") from exc
         if len(data) > self.max_download_bytes:
             raise StockMediaError("Selected stock video exceeds the configured download-size limit.")
-        if not data or not data.startswith(b"\x00\x00\x00"):
-            # MP4 files normally begin with an ISO-BMFF box length; reject empty/obvious HTML.
-            if not data or b"<html" in data[:512].lower():
-                raise StockMediaError("Pexels download did not return video data.")
+        if len(data) < 8 or data[4:8] != b"ftyp":
+            raise StockMediaError("Pexels download did not return a valid MP4 video file.")
 
         destination = Path(output_path).expanduser().resolve()
         if destination.suffix.lower() != ".mp4":
