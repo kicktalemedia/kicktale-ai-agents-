@@ -77,13 +77,13 @@ The approved narration is ready as an editorial input, but it is not yet a compl
 
 1. A fact-checked research dossier and claim references for factual narration.
 2. A selected candidate and a validated visual plan. The Apollo 13 sample plan can be validated offline with `python -m unittest discover -s tests -p "test_apollo13_multishot_fixture.py"`.
-3. Local visual assets for every storyboard scene.
+3. Generate or supply all ten planned shot assets from `examples/apollo13_short/multishot_visual_plan.json`.
 4. Human review of each asset's provenance, rights basis and exact SHA-256.
 5. Piper voiceover generation, followed by listening review for pronunciation, pacing and audio quality.
-6. FFmpeg render with captions, followed by technical QC.
+6. FFmpeg multi-shot render with the SRT caption sidecar, followed by technical QC. Burned-in captions and music/SFX are not supported by this multi-shot path yet.
 7. A complete human watch-through and listen before final release approval.
 
-The current renderer supports one visual asset per scene. Do not use unlicensed Apollo mission photographs or imply that AI reconstructions are authentic archival footage. Clearly label illustrative recreations where needed.
+The multi-shot renderer supports ordered image/video shots within each scene. The Apollo 13 fixture uses ten planned AI-generated stills; no images have been generated yet. Do not use unlicensed Apollo mission photographs or imply that AI reconstructions are authentic archival footage. Clearly label illustrative recreations where needed.
 
 ## 7. Output locations
 
