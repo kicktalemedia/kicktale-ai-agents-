@@ -69,8 +69,9 @@ if ($SmokeTest) {
             throw "Piper did not create a valid non-empty WAV file."
         }
         $duration = & $ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 $tempWav
-        if ($LASTEXITCODE -ne 0 -or [double]::TryParse(($duration | Out-String).Trim(), [ref]([double]0)) -eq $false) {
-            throw "FFprobe could not read the generated test WAV."
+        $durationSeconds = 0.0
+        if ($LASTEXITCODE -ne 0 -or -not [double]::TryParse(($duration | Out-String).Trim(), [ref]$durationSeconds) -or $durationSeconds -le 0) {
+            throw "FFprobe could not read a positive duration from the generated test WAV."
         }
         Write-Host "Piper smoke test passed. WAV duration: $($duration.Trim()) seconds." -ForegroundColor Green
     }
