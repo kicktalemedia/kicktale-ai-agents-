@@ -3,7 +3,9 @@ import re
 import unittest
 from pathlib import Path
 
+from production_orchestrator.asset_intake import AssetIntakeManager
 from production_orchestrator.timeline_compiler import compile_timeline
+from production_orchestrator.visual_asset_generation import VisualAssetGenerator
 from production_orchestrator.visual_planning import VisualPlanningAgent
 
 
@@ -36,6 +38,14 @@ def load_approved_script():
             "factual_content": True,
         })
     return {"scenes": scenes}
+
+
+class FakeImageProvider:
+    def generate(self, *, prompt, output_path, aspect_ratio):
+        path = Path(output_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"synthetic-test-image")
+        return {"path": str(path), "mime_type": "image/png", "model": "offline-test-provider"}
 
 
 class FixtureRuntime:
@@ -112,6 +122,22 @@ class Apollo13MultiShotFixtureTests(unittest.TestCase):
             scene_shots = [shot for shot in timeline["shots"] if shot["scene_id"] == f"scene_{index}"]
             self.assertEqual(len(scene_shots), 2)
             self.assertAlmostEqual(scene_shots[-1]["end_seconds"] - scene_shots[0]["start_seconds"], expected, places=3)
+
+    def test_offline_generation_flows_into_hash_bound_asset_intake(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            generated = VisualAssetGenerator(FakeImageProvider()).generate(
+                visual_plan=self.plan, output_dir=Path(tmp) / "generated"
+            )
+            self.assertEqual(generated["generated_count"], 10)
+            intake = AssetIntakeManager().inspect(
+                visual_plan=self.plan, asset_paths=generated["asset_paths"],
+                output_dir=Path(tmp) / "intake"
+            )
+            self.assertEqual(intake["status"], "awaiting_approval")
+            self.assertEqual(intake["asset_count"], 10)
+            self.assertEqual(intake["approved_asset_ids"], [])
+            self.assertTrue(all(asset["sha256"] for asset in intake["assets"]))
 
     def test_all_sample_assets_remain_unapproved_and_rights_unknown(self):
         self.assertEqual(self.plan["plan_status"], "human_review_required_before_asset_generation")
