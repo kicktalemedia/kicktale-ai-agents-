@@ -12,6 +12,7 @@ result = runner.run_video_editing(
     asset_approvals=approvals,
     transition="fade",              # or "hard_cut"
     transition_seconds=0.25,
+    camera_motion="slow_zoom",      # or "none"; still images only
     background_music_path="assets/music-bed.wav",
     music_volume=0.14,               # 0.0 to 1.0
     sound_effects=[
@@ -38,7 +39,8 @@ The rights-review acknowledgement records the operator's review; it is not a leg
 
 ## Current limitations
 - Scene fades are fade-to/from-black, not overlapping cross-dissolves.
-- Still-image camera movement and animated/word-synchronized captions are not yet implemented.
+- Still images can use a restrained 4% center zoom; video clips are not given artificial camera movement.
+- Captions are exported as SRT with lines wrapped to about 42 characters. They are not burned into the video or word-synchronized because speech-alignment timestamps are not available.
 - Exactly one visual asset per scene; no layered compositions or generated motion.
 - Human review is still required for visual accuracy, pacing, audio quality, and rights before release.
 - Passing technical QC does not replace human review and final release approval.
