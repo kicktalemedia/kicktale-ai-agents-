@@ -116,17 +116,24 @@ class VisualAssetGenerator:
             if source not in {"ai_generated", "ai_generated_image"}:
                 if source == "licensed_stock" and aid not in supplied and self.stock_provider is not None:
                     query = asset["search_query"].strip()
-                    query_hash = hashlib.sha256(query.encode("utf-8")).hexdigest()
+                    target_duration = asset.get("target_duration_seconds")
+                    selection_criteria = json.dumps({
+                        "query": query,
+                        "aspect_ratio": visual_plan.get("aspect_ratio", "9:16"),
+                        "target_duration_seconds": target_duration,
+                    }, sort_keys=True)
+                    criteria_hash = hashlib.sha256(selection_criteria.encode("utf-8")).hexdigest()
                     old = previous.get(aid, {}) if isinstance(previous, dict) else {}
                     old_path = Path(old.get("path", "")) if isinstance(old, dict) and old.get("path") else None
-                    if old_path and old.get("query_sha256") == query_hash and old_path.is_file():
+                    if old_path and old.get("selection_criteria_sha256") == criteria_hash and old_path.is_file():
                         if self._sha256(old_path) == old.get("sha256"):
                             paths[aid], records[aid] = str(old_path), old
                             continue
                     try:
                         downloaded = self.stock_provider.search_and_download(
                             query=query, output_path=destination / f"{aid}.mp4",
-                            aspect_ratio=visual_plan.get("aspect_ratio", "9:16"))
+                            aspect_ratio=visual_plan.get("aspect_ratio", "9:16"),
+                            target_duration_seconds=target_duration)
                     except StockMediaError as exc:
                         raise VisualAssetGenerationError(f"Stock sourcing failed for {aid}: {exc}") from exc
                     path = Path(downloaded.get("path", "")).expanduser().resolve()
@@ -151,7 +158,9 @@ class VisualAssetGenerator:
                         "rights_status": "unknown",
                         "rights_evidence": downloaded.get("rights_evidence", ""),
                         "human_rights_review_required": True,
-                        "query": query, "query_sha256": query_hash,
+                        "query": query, "selection_criteria_sha256": criteria_hash,
+                        "selection": downloaded.get("selection", {}),
+                        "duration_seconds": downloaded.get("duration_seconds"),
                         "sha256": self._sha256(path), "size_bytes": path.stat().st_size,
                         "scene_ids": sorted(scene_usage.get(aid, set())),
                         "generated": False, "downloaded": True,
