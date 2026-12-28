@@ -6,7 +6,7 @@ KICKTALE can search up to 20 Pexels video results for each planned stock shot an
 
 The selector evaluates available video files using:
 - Keyword overlap between the shot-specific search query and Pexels result tags/description.
-- Aspect-ratio fit for the requested 9:16, 16:9, or 1:1 output.
+- Aspect-ratio fit for the requested 9:16, 16:9, or 1:1 output (the closest output shape takes priority over keyword overlap).
 - Difference from an optional target shot duration.
 - HD/SD quality and pixel resolution.
 - Pexels search position as a relevance fallback when metadata is sparse.
