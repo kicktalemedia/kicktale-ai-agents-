@@ -68,6 +68,7 @@ if st.button("Search candidates for this shot", key=f"search_{asset_id}", type="
         provider = PexelsStockVideoProvider.from_env()
         found = provider.search_candidates(query=query, aspect_ratio=aspect,
             target_duration_seconds=target_duration, limit=limit)
+        st.session_state.pop(f"candidate_{asset_id}", None)
         st.session_state.setdefault("story_stock_candidates", {})[asset_id] = {"query": query.strip(), "items": found}
     except StockMediaError as exc:
         st.error(str(exc))
