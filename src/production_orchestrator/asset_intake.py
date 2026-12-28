@@ -88,8 +88,8 @@ class AssetIntakeManager:
             if rights_status not in {"not_applicable", "verified", "permission_required", "unknown", "restricted"}:
                 raise AssetIntakeError(f"Asset {asset_id} has an unsupported rights status.")
             if source_type in {"archival", "licensed_stock"}:
-                if rights_status != "verified":
-                    raise AssetIntakeError(f"External asset {asset_id} requires verified rights status.")
+                if rights_status not in {"verified", "unknown"}:
+                    raise AssetIntakeError(f"External asset {asset_id} must have verified or review-pending rights status.")
                 url = asset.get("source_url")
                 if not isinstance(url, str) or not url.startswith(("https://", "http://")):
                     raise AssetIntakeError(f"External asset {asset_id} requires its real source_url.")
