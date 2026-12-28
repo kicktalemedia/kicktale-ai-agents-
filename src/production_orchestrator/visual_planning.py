@@ -1,13 +1,14 @@
-"""Evidence- and rights-aware Visual Planning agent."""
+"""Evidence- and rights-aware multi-shot Visual Planning agent."""
 from __future__ import annotations
 from typing import Any
 from production_orchestrator.agent_runtime import AgentRuntime, AgentRuntimeError
 
-VISUAL_TYPES = {"archival", "licensed_stock", "ai_generated", "original_graphic", "map", "chart", "typography", "user_supplied"}
+VISUAL_TYPES = {"archival", "licensed_stock", "ai_generated", "original_graphic", "map", "chart", "typography", "user_supplied", "motion_graphic"}
 RIGHTS = {"not_applicable", "verified", "permission_required", "unknown", "restricted"}
 
+
 class VisualPlanningAgent:
-    """Builds a storyboard and asset manifest; does not generate or download media."""
+    """Builds shot-level storyboards and asset manifests; never downloads media."""
     def __init__(self, runtime: AgentRuntime):
         self.runtime = runtime
 
@@ -29,9 +30,14 @@ class VisualPlanningAgent:
                 raise AgentRuntimeError("Reviewed script contains a claim not cleared by Fact Checking.")
             if scene.get("factual_content") and not refs:
                 raise AgentRuntimeError("Factual script scenes must retain claim references.")
+
         context = {
-            "reviewed_script": script, "selected_candidate": candidate, "channel_config": channel_config or {},
-            "fact_checked_claim_ledger": [{"claim_id": cid, "exact_claim": claim_map[cid], "verdict": verdicts[cid]} for cid in sorted(allowed)],
+            "reviewed_script": script, "selected_candidate": candidate,
+            "channel_config": channel_config or {},
+            "fact_checked_claim_ledger": [
+                {"claim_id": cid, "exact_claim": claim_map[cid], "verdict": verdicts[cid]}
+                for cid in sorted(allowed)
+            ],
             "visual_planning_rules": {
                 "narrator_first": True,
                 "one_consistent_narrator_voice_for_the_entire_story": True,
@@ -45,7 +51,34 @@ class VisualPlanningAgent:
                 "never_present_ai_reconstruction_as_authentic_archival": True,
                 "never_invent_asset_urls_creators_or_license_evidence": True,
                 "unknown_rights_must_be_flagged_not_assumed_cleared": True,
-                "include_generation_prompts_for_ai_assets": True}}
+                "include_generation_prompts_for_ai_assets": True,
+                "normally_create_two_to_four_ordered_shots_per_scene": True,
+                "use_one_shot_only_when_a_deliberate_static_visual_is_best": True,
+                "each_shot_must_reference_one_asset_id": True,
+                "each_shot_duration_share_must_be_positive_and_scene_shares_must_sum_to_one": True,
+                "duration_shares_are_proportions_not_seconds_and_will_be_scaled_to_recorded_voiceover": True,
+                "choose_source_type_per_shot_based_on_story_needs_not_a_fixed_template": True,
+                "ai_generated_video_is_not_available_yet_and_must_not_be_claimed_as_generated": True,
+                "archival_stock_and_user_supplied_media_require_real_source_and_rights_evidence": True,
+                "prefer distinct visual coverage_and purposeful shot progression rather than repetitive zooms": True,
+            },
+            "required_storyboard_shape": {
+                "scene_id": "exact script scene ID",
+                "narration": "exact approved narration, unchanged",
+                "claim_ids": ["exact script claim IDs"],
+                "shots": [{
+                    "shot_id": "unique global shot ID",
+                    "asset_id": "one asset manifest ID",
+                    "duration_share": 0.5,
+                    "visual_concept": "what the viewer sees",
+                    "visual_type": "matching asset source type",
+                    "shot_composition": "framing and subject placement",
+                    "camera_motion": "intentional motion or none",
+                    "transition_in": "hard_cut or a supported transition",
+                    "claim_ids": ["only claims visually represented"]
+                }]
+            }
+        }
         result = self.runtime.run("visual-planning", handoff, context)
         if result["status"] != "ready":
             return result
@@ -58,53 +91,101 @@ class VisualPlanningAgent:
 
     @staticmethod
     def _validate(data, script, allowed_claims):
-        required = ("visual_style", "aspect_ratio", "storyboard", "asset_manifest", "continuity_notes", "unresolved_asset_needs", "visual_risk_notes")
+        required = ("visual_style", "aspect_ratio", "storyboard", "asset_manifest",
+                    "continuity_notes", "unresolved_asset_needs", "visual_risk_notes")
         missing = [k for k in required if k not in data]
-        if missing: raise AgentRuntimeError("Visual plan missing: " + ", ".join(missing))
+        if missing:
+            raise AgentRuntimeError("Visual plan missing: " + ", ".join(missing))
         for key in ("visual_style", "aspect_ratio"):
-            if not isinstance(data[key], str) or not data[key].strip(): raise AgentRuntimeError(f"{key} must be a non-empty string.")
+            if not isinstance(data[key], str) or not data[key].strip():
+                raise AgentRuntimeError(f"{key} must be a non-empty string.")
         for key in ("continuity_notes", "unresolved_asset_needs", "visual_risk_notes"):
-            if not isinstance(data[key], list) or not all(isinstance(x, str) for x in data[key]): raise AgentRuntimeError(f"{key} must be an array of strings.")
-        shots, assets = data["storyboard"], data["asset_manifest"]
-        if not isinstance(shots, list) or not isinstance(assets, list): raise AgentRuntimeError("storyboard and asset_manifest must be arrays.")
-        scenes = script["scenes"]
-        if len(shots) != len(scenes): raise AgentRuntimeError("Visual storyboard must contain exactly one entry per script scene.")
-        asset_ids = set()
+            if not isinstance(data[key], list) or not all(isinstance(x, str) for x in data[key]):
+                raise AgentRuntimeError(f"{key} must be an array of strings.")
+        scenes, assets = script["scenes"], data["asset_manifest"]
+        storyboard = data["storyboard"]
+        if not isinstance(storyboard, list) or not isinstance(assets, list) or len(storyboard) != len(scenes):
+            raise AgentRuntimeError("Storyboard and asset_manifest must be arrays with one storyboard scene per script scene.")
+
+        by_id = {}
         for asset in assets:
-            if not isinstance(asset, dict): raise AgentRuntimeError("Every asset manifest entry must be an object.")
-            keys = ("asset_id","asset_type","scene_ids","source_type","rights_status","creator","attribution","restrictions","claim_ids")
-            if any(k not in asset for k in keys): raise AgentRuntimeError("Asset manifest entry is missing required fields.")
+            if not isinstance(asset, dict):
+                raise AgentRuntimeError("Every asset manifest entry must be an object.")
+            keys = ("asset_id", "asset_type", "scene_ids", "source_type", "rights_status",
+                    "creator", "attribution", "restrictions", "claim_ids")
+            if any(k not in asset for k in keys):
+                raise AgentRuntimeError("Asset manifest entry is missing required fields.")
             aid = asset["asset_id"]
-            if not isinstance(aid,str) or not aid.strip() or aid in asset_ids: raise AgentRuntimeError("Asset IDs must be non-empty and unique.")
-            asset_ids.add(aid)
-            if asset["source_type"] not in VISUAL_TYPES or asset["rights_status"] not in RIGHTS: raise AgentRuntimeError("Asset source type or rights status is invalid.")
-            for k in ("scene_ids","restrictions","claim_ids"):
-                if not isinstance(asset[k],list) or not all(isinstance(x,str) for x in asset[k]): raise AgentRuntimeError(f"Asset {k} must be an array of strings.")
-            if not set(asset["claim_ids"]).issubset(allowed_claims): raise AgentRuntimeError("Asset references a claim not cleared by Fact Checking.")
-            if not isinstance(asset["creator"],str) or not isinstance(asset["attribution"],str): raise AgentRuntimeError("Unknown creator/attribution must be empty strings, not invented.")
+            if not isinstance(aid, str) or not aid.strip() or aid in by_id:
+                raise AgentRuntimeError("Asset IDs must be non-empty and unique.")
+            by_id[aid] = asset
+            if asset["source_type"] not in VISUAL_TYPES or asset["rights_status"] not in RIGHTS:
+                raise AgentRuntimeError("Asset source type or rights status is invalid.")
+            for key in ("scene_ids", "restrictions", "claim_ids"):
+                if not isinstance(asset[key], list) or not all(isinstance(x, str) for x in asset[key]):
+                    raise AgentRuntimeError(f"Asset {key} must be an array of strings.")
+            if not set(asset["claim_ids"]).issubset(allowed_claims):
+                raise AgentRuntimeError("Asset references a claim not cleared by Fact Checking.")
+            if not isinstance(asset["creator"], str) or not isinstance(asset["attribution"], str):
+                raise AgentRuntimeError("Unknown creator/attribution must be empty strings, not invented.")
             if asset["source_type"] == "ai_generated":
-                if not isinstance(asset.get("generation_prompt"),str) or not asset["generation_prompt"].strip(): raise AgentRuntimeError("AI-generated assets require a generation_prompt.")
-                if asset["rights_status"] == "verified": raise AgentRuntimeError("AI-generated asset rights must not be assumed verified without terms review.")
-            if asset["source_type"] in {"archival","licensed_stock","user_supplied"} and asset["rights_status"] == "verified":
-                if not isinstance(asset.get("source_url"),str) or not asset["source_url"].startswith(("https://","http://")): raise AgentRuntimeError("Verified external media requires its actual source_url.")
-        for i, shot in enumerate(shots):
-            if not isinstance(shot,dict): raise AgentRuntimeError("Every storyboard entry must be an object.")
-            keys=("scene_id","start_seconds","end_seconds","narration","visual_concept","visual_type","shot_composition","camera_motion","transition","on_screen_text","claim_ids","asset_ids")
-            if any(k not in shot for k in keys): raise AgentRuntimeError("Storyboard entry is missing required fields.")
-            original=scenes[i]
-            if shot["scene_id"] != original.get("scene_id"): raise AgentRuntimeError("Storyboard scenes must match script IDs and order exactly.")
-            if shot["narration"] != original.get("narration"): raise AgentRuntimeError("Visual Planning must preserve approved narration exactly.")
-            if shot["claim_ids"] != original.get("claim_ids"): raise AgentRuntimeError("Storyboard must preserve exact scene claim IDs.")
-            if isinstance(shot["start_seconds"],bool) or not isinstance(shot["start_seconds"],(int,float)) or shot["start_seconds"]<0: raise AgentRuntimeError("Storyboard start_seconds must be non-negative.")
-            if isinstance(shot["end_seconds"],bool) or not isinstance(shot["end_seconds"],(int,float)) or shot["end_seconds"]<=shot["start_seconds"]: raise AgentRuntimeError("Storyboard end_seconds must exceed start_seconds.")
-            for k in ("visual_concept","visual_type","shot_composition","camera_motion","transition"):
-                if not isinstance(shot[k],str) or not shot[k].strip(): raise AgentRuntimeError(f"Storyboard {k} must be non-empty.")
-            if shot["visual_type"] not in VISUAL_TYPES: raise AgentRuntimeError("Storyboard visual_type is invalid.")
-            for k in ("on_screen_text","claim_ids","asset_ids"):
-                if not isinstance(shot[k],list) or not all(isinstance(x,str) for x in shot[k]): raise AgentRuntimeError(f"Storyboard {k} must be an array of strings.")
-            if not set(shot["claim_ids"]).issubset(allowed_claims): raise AgentRuntimeError("Storyboard references an unsupported claim.")
-            if not set(shot["asset_ids"]).issubset(asset_ids): raise AgentRuntimeError("Storyboard references an asset missing from asset_manifest.")
-            if shot["visual_type"]=="ai_generated" and not any(a["asset_id"] in shot["asset_ids"] and a["source_type"]=="ai_generated" for a in assets):
-                raise AgentRuntimeError("AI-generated storyboard visuals require a matching AI asset prompt.")
-        scene_ids={s.get("scene_id") for s in scenes}
-        if any(not set(a["scene_ids"]).issubset(scene_ids) for a in assets): raise AgentRuntimeError("Asset manifest references an unknown script scene.")
+                if not isinstance(asset.get("generation_prompt"), str) or not asset["generation_prompt"].strip():
+                    raise AgentRuntimeError("AI-generated assets require a generation_prompt.")
+                if asset["rights_status"] == "verified":
+                    raise AgentRuntimeError("AI-generated asset rights must not be assumed verified without terms review.")
+            if asset["source_type"] in {"archival", "licensed_stock", "user_supplied"} and asset["rights_status"] == "verified":
+                if not isinstance(asset.get("source_url"), str) or not asset["source_url"].startswith(("https://", "http://")):
+                    raise AgentRuntimeError("Verified external media requires its actual source_url.")
+
+        seen_shots = set()
+        for index, scene_plan in enumerate(storyboard):
+            original = scenes[index]
+            if not isinstance(scene_plan, dict):
+                raise AgentRuntimeError("Every storyboard entry must be an object.")
+            if scene_plan.get("scene_id") != original.get("scene_id"):
+                raise AgentRuntimeError("Storyboard scenes must match script IDs and order exactly.")
+            if scene_plan.get("narration") != original.get("narration"):
+                raise AgentRuntimeError("Visual Planning must preserve approved narration exactly.")
+            if scene_plan.get("claim_ids") != original.get("claim_ids"):
+                raise AgentRuntimeError("Storyboard must preserve exact scene claim IDs.")
+            shots = scene_plan.get("shots")
+            if shots is None:
+                # Backward compatibility for older one-asset-per-scene plans.
+                ids = scene_plan.get("asset_ids")
+                if not isinstance(ids, list) or len(ids) != 1 or ids[0] not in by_id:
+                    raise AgentRuntimeError("Legacy storyboard scenes must reference exactly one known asset.")
+                continue
+            if not isinstance(shots, list) or not shots:
+                raise AgentRuntimeError("Every scene must contain at least one shot.")
+            shares = 0.0
+            for shot in shots:
+                if not isinstance(shot, dict):
+                    raise AgentRuntimeError("Every storyboard shot must be an object.")
+                sid, aid, share = shot.get("shot_id"), shot.get("asset_id"), shot.get("duration_share")
+                if not isinstance(sid, str) or not sid.strip() or sid in seen_shots:
+                    raise AgentRuntimeError("Shot IDs must be non-empty and globally unique.")
+                seen_shots.add(sid)
+                if not isinstance(aid, str) or aid not in by_id:
+                    raise AgentRuntimeError(f"Shot {sid} references an asset missing from asset_manifest.")
+                if isinstance(share, bool) or not isinstance(share, (int, float)) or share <= 0:
+                    raise AgentRuntimeError(f"Shot {sid} needs a positive duration_share.")
+                shares += share
+                for key in ("visual_concept", "visual_type", "shot_composition", "camera_motion", "transition_in"):
+                    if not isinstance(shot.get(key), str) or not shot[key].strip():
+                        raise AgentRuntimeError(f"Shot {sid} {key} must be non-empty.")
+                if shot["visual_type"] not in VISUAL_TYPES:
+                    raise AgentRuntimeError("Storyboard shot visual_type is invalid.")
+                refs = shot.get("claim_ids")
+                if not isinstance(refs, list) or not all(isinstance(x, str) for x in refs) or not set(refs).issubset(allowed_claims):
+                    raise AgentRuntimeError("Shot claim_ids must contain only fact-checked claim IDs.")
+                asset = by_id[aid]
+                if shot["visual_type"] != asset["source_type"]:
+                    raise AgentRuntimeError("Shot visual_type must match its referenced asset source_type.")
+                if asset["source_type"] == "ai_generated_video":
+                    raise AgentRuntimeError("AI video generation is not implemented; use operator-supplied video instead.")
+            if abs(shares - 1.0) > 0.001:
+                raise AgentRuntimeError(f"Shot duration_share values for scene {scene_plan['scene_id']} must sum to 1.0.")
+
+        scene_ids = {s.get("scene_id") for s in scenes}
+        if any(not set(a["scene_ids"]).issubset(scene_ids) for a in assets):
+            raise AgentRuntimeError("Asset manifest references an unknown script scene.")
