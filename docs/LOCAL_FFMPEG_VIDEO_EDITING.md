@@ -10,7 +10,7 @@ The renderer now supports optional scene fades and audio beds while preserving t
 result = runner.run_video_editing(
     job_id,
     asset_approvals=approvals,
-    transition="fade",              # or "hard_cut"
+    transition="cross_dissolve",     # or "fade" or "hard_cut"
     transition_seconds=0.25,
     camera_motion="slow_zoom",      # or "none"; still images only
     background_music_path="assets/music-bed.wav",
@@ -21,7 +21,7 @@ result = runner.run_video_editing(
 )
 ```
 
-Music and sound effects must be supplied as local files. The renderer does not search for or download them. Sound effects use absolute timeline offsets. Music is mixed below the narration and fades near the end.
+Cross-dissolves overlap the visuals while narration audio remains in scene order without being overlapped. Their duration must be positive and no more than half the shortest scene. Fade transitions remain fade-to/from-black.\n\nMusic and sound effects must be supplied as local files. The renderer does not search for or download them. Sound effects use absolute timeline offsets. Music is mixed below the narration and fades near the end.
 
 ## Requirements
 - FFmpeg and FFprobe installed locally and available on PATH.
@@ -38,7 +38,7 @@ Music and sound effects must be supplied as local files. The renderer does not s
 The rights-review acknowledgement records the operator's review; it is not a legal determination by the software. Reviewer identity must be authenticated by the application exposing this workflow.
 
 ## Current limitations
-- Scene fades are fade-to/from-black, not overlapping cross-dissolves.
+- Cross-dissolves are available as an optional visual transition; fade mode remains fade-to/from-black.
 - Still images can use a restrained 4% center zoom; video clips are not given artificial camera movement.
 - Captions are exported as SRT with lines wrapped to about 42 characters. They are not burned into the video or word-synchronized because speech-alignment timestamps are not available.
 - Exactly one visual asset per scene; no layered compositions or generated motion.

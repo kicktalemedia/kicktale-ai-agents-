@@ -40,7 +40,7 @@ class FFmpegVideoEditor:
             raise VideoEditingError("Voiceover was not generated from this exact approved script.")
         if camera_motion not in {"none", "slow_zoom"}:
             raise VideoEditingError("camera_motion must be none or slow_zoom.")
-        if transition not in {"hard_cut", "fade"}:
+        if transition not in {"hard_cut", "fade", "cross_dissolve"}:
             raise VideoEditingError("transition must be hard_cut or fade.")
         if transition_seconds < 0 or transition_seconds > 2:
             raise VideoEditingError("transition_seconds must be between 0 and 2.")
@@ -101,6 +101,10 @@ class FFmpegVideoEditor:
             if planned <= 0 or audio_duration <= 0:
                 raise VideoEditingError(f"Invalid scene or audio duration for {shot['scene_id']}.")
             resolved.append((shot, local_path, audio_path, max(planned, audio_duration), ext))
+        if transition == "cross_dissolve" and len(resolved) > 1:
+            shortest = min(item[3] for item in resolved)
+            if transition_seconds <= 0 or transition_seconds > shortest / 2:
+                raise VideoEditingError("Cross-dissolve duration must be positive and no more than half the shortest scene.")
 
         aspect = visual_plan.get("aspect_ratio", "9:16")
         if width is None or height is None:
@@ -144,8 +148,10 @@ class FFmpegVideoEditor:
                     visual_input = ["-stream_loop", "-1", "-i", str(visual)]
                 if ext in self.IMAGE_EXTENSIONS and camera_motion == "slow_zoom":
                     # A restrained 4% center zoom avoids abrupt movement and works with still images.
-                    video_filter = (f"scale={(round(width * 1.06 / 2) * 2)}:{(round(height * 1.06 / 2) * 2)}:"
-                        f"force_original_aspect_ratio=increase,crop={round(width * 1.06)}:{round(height * 1.06)},"
+                    zoom_width = round(width * 1.06 / 2) * 2
+                    zoom_height = round(height * 1.06 / 2) * 2
+                    video_filter = (f"scale={zoom_width}:{zoom_height}:"
+                        f"force_original_aspect_ratio=increase,crop={zoom_width}:{zoom_height},"
                         f"setsar=1,zoompan=z='min(1+0.00035*on,1.04)':"
                         f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
                         f"d=1:s={width}x{height}:fps=30")
@@ -165,11 +171,37 @@ class FFmpegVideoEditor:
                 if not segment.is_file() or segment.stat().st_size == 0:
                     raise VideoEditingError(f"FFmpeg did not create scene segment {index}.")
                 segment_paths.append(segment)
-            concat_file = work_dir / "concat.txt"
-            concat_file.write_text("\n".join("file '" + str(p).replace("'", "'\\''") + "'" for p in segment_paths) + "\n", encoding="utf-8")
-            self._run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-                "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy",
-                "-movflags", "+faststart", str(output_video)], "FFmpeg failed to assemble the final video.")
+            if transition == "cross_dissolve" and len(segment_paths) > 1:
+                dissolve_command = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+                for segment_path in segment_paths:
+                    dissolve_command.extend(["-i", str(segment_path)])
+                filter_parts = []
+                for index in range(len(segment_paths)):
+                    filter_parts.append(f"[{index}:v]settb=AVTB,setpts=PTS-STARTPTS[v{index}]")
+                previous = "[v0]"
+                elapsed = resolved[0][3]
+                for index in range(1, len(segment_paths)):
+                    offset = elapsed - transition_seconds
+                    output_label = f"[vx{index}]"
+                    filter_parts.append(
+                        f"{previous}[v{index}]xfade=transition=fade:duration={transition_seconds:.3f}:"
+                        f"offset={offset:.3f}{output_label}")
+                    previous = output_label
+                    elapsed += resolved[index][3] - transition_seconds
+                audio_inputs = "".join(f"[{index}:a]" for index in range(len(segment_paths)))
+                filter_parts.append(f"{audio_inputs}concat=n={len(segment_paths)}:v=0:a=1[aout]")
+                dissolve_command.extend(["-filter_complex", ";".join(filter_parts),
+                    "-map", previous, "-map", "[aout]", "-c:v", "libx264",
+                    "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                    "-movflags", "+faststart", str(output_video)])
+                self._run(dissolve_command, "FFmpeg failed to render cross-dissolve transitions.")
+            else:
+                concat_file = work_dir / "concat.txt"
+                concat_file.write_text("\n".join("file '" + str(p).replace("'", "'\\''") + "'" for p in segment_paths) + "\n", encoding="utf-8")
+                self._run([self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                    "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy",
+                    "-movflags", "+faststart", str(output_video)], "FFmpeg failed to assemble the final video.")
 
             if music_path is not None or resolved_effects:
                 mixed_video = work_dir / "mixed-video.mp4"
@@ -214,9 +246,9 @@ class FFmpegVideoEditor:
             "script_sha256": voiceover_manifest["script_sha256"],
             "scene_count": len(scenes),
             "audio_tracks": {"narration": True, "background_music": music_path is not None, "sound_effect_count": len(resolved_effects)},
-            "render_settings": {"transition": transition, "transition_seconds": transition_seconds if transition == "fade" else 0, "camera_motion": camera_motion},
+            "render_settings": {"transition": transition, "transition_seconds": transition_seconds if transition in {"fade", "cross_dissolve"} else 0, "camera_motion": camera_motion},
             "limitations": [
-                "Scene transitions use fade-to/from-black, not overlapping cross-dissolves.",
+                "Cross-dissolves overlap visuals while keeping scene narration audio concatenated in order.",
                 "One visual asset per scene is still required.",
                 "Captions are scene-level timing blocks, not word-level subtitles; timing is not inferred from speech alignment.",
                 "The SRT file is external; players or editors must enable/import it for display.",
