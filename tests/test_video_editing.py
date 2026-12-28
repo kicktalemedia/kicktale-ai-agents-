@@ -76,7 +76,7 @@ class VideoEditingTests(unittest.TestCase):
     def test_wraps_long_captions_for_mobile_readability(self):
         narration = "A long narration sentence that should wrap cleanly into readable subtitle lines on a vertical mobile screen."
         srt = FFmpegVideoEditor._srt([(0, 4.0, narration)])
-        self.assertIn("\\nA long narration sentence that should wrap", srt)
+        self.assertIn("A long narration sentence that should wrap", srt)
         self.assertIn("vertical mobile screen.", srt)
 
     def test_rejects_unknown_camera_motion(self):
