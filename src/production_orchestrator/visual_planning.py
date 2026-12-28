@@ -184,6 +184,8 @@ class VisualPlanningAgent:
                     raise AgentRuntimeError("Storyboard shot visual_type is invalid.")
                 if shot["camera_motion"] not in {"none", "slow_zoom"}:
                     raise AgentRuntimeError("Shot camera_motion must be none or slow_zoom.")
+                if shot["transition_in"] != "hard_cut":
+                    raise AgentRuntimeError("The multi-shot renderer currently supports hard_cut transitions only.")
                 refs = shot.get("claim_ids")
                 scene_claims = set(original.get("claim_ids", []))
                 if (not isinstance(refs, list) or not all(isinstance(x, str) for x in refs)
