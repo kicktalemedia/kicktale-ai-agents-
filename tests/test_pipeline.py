@@ -63,6 +63,39 @@ class PipelineTests(unittest.TestCase):
   altered={**script,"working_title":"Unreviewed title"}
   with self.assertRaises(WorkflowError):
    self.runner().run_visual_planning("job_pipeline_01",approved_script=altered)
+ def test_video_pipeline_dispatches_shot_plans_to_multishot_renderer(self):
+  class ApprovedIntake:
+   def validate_approved(self, manifest): return manifest
+  class MultiShotEditor:
+   def __init__(self): self.called = False
+   def render_multishot(self, **kwargs):
+    self.called = True
+    return {"status":"ready","video_path":"rendered.mp4","shot_count":2}
+
+  job=self.o.get_job("job_pipeline_01")
+  job["current_stage"]="VIDEO_EDIT"
+  script={"scenes":[{"scene_id":"scene-1","narration":"Approved narration."}]}
+  visual={"storyboard":[{"scene_id":"scene-1","narration":"Approved narration.",
+      "shots":[{"shot_id":"shot-1","asset_id":"asset-1","duration_seconds":1.0},
+               {"shot_id":"shot-2","asset_id":"asset-2","duration_seconds":1.0}]}],
+      "asset_manifest":[]}
+  intake={"status":"approved","asset_paths":{"asset-1":"one.png","asset-2":"two.mp4"},
+      "approved_asset_ids":["asset-1","asset-2"]}
+  job["pipeline_outputs"]={"APPROVED_SCRIPT":script,
+      "VISUAL_PLAN":{"structured_output":visual},
+      "VOICEOVER":{"scene_audio":[{"scene_id":"scene-1"}]},
+      "ASSET_INTAKE":intake}
+  self.o.store.save(job)
+  runner=self.runner()
+  editor=MultiShotEditor()
+  runner.video_editor=editor
+  runner.asset_intake=ApprovedIntake()
+  runner._finish=lambda *args: None
+  result=runner.run_video_editing("job_pipeline_01")
+  self.assertEqual(result["status"],"ready")
+  self.assertTrue(editor.called)
+  self.assertEqual(result["outputs"]["VIDEO_EDIT"]["shot_count"],2)
+
  def test_requires_sources_before_research(self):
   r=self.runner().run("job_pipeline_01"); self.assertEqual(r["status"],"needs_input"); self.assertEqual(r["current_stage"],"RESEARCH")
  def test_reject_all_does_not_advance(self):
