@@ -60,6 +60,24 @@ class VideoEditingTests(unittest.TestCase):
                     voiceover_manifest=voice, asset_paths=assets, output_dir=tmp,
                     approved_asset_ids={"a1"}, transition="wipe")
 
+    def test_rejects_cross_dissolve_longer_than_half_shortest_scene(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script, visual, voice, assets = fixtures(tmp)
+            script["scenes"].append({"scene_id": "s2", "narration": "Second scene."})
+            visual["storyboard"].append({"scene_id": "s2", "narration": "Second scene.",
+                "start_seconds": 3, "end_seconds": 6, "asset_ids": ["a2"]})
+            visual["asset_manifest"].append({"asset_id": "a2", "source_type": "ai_generated",
+                "rights_status": "unknown", "scene_ids": ["s2"]})
+            voice["script_sha256"] = script_fingerprint(script)
+            voice["scene_audio"].append({"scene_id": "s2", "audio_path": str(Path(tmp) / "scene.wav"),
+                "duration_seconds": 2.5})
+            assets["a2"] = assets["a1"]
+            with self.assertRaises(VideoEditingError):
+                FFmpegVideoEditor().render(approved_script=script, visual_plan=visual,
+                    voiceover_manifest=voice, asset_paths=assets, output_dir=tmp,
+                    approved_asset_ids={"a1", "a2"}, transition="cross_dissolve",
+                    transition_seconds=2.0)
+
     def test_rejects_missing_background_music(self):
         with tempfile.TemporaryDirectory() as tmp:
             script, visual, voice, assets = fixtures(tmp)
