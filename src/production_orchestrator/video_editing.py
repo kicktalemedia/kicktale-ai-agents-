@@ -144,7 +144,7 @@ class FFmpegVideoEditor:
                     visual_input = ["-stream_loop", "-1", "-i", str(visual)]
                 if ext in self.IMAGE_EXTENSIONS and camera_motion == "slow_zoom":
                     # A restrained 4% center zoom avoids abrupt movement and works with still images.
-                    video_filter = (f"scale={round(width * 1.06)}:{round(height * 1.06)}:"
+                    video_filter = (f"scale={(round(width * 1.06 / 2) * 2)}:{(round(height * 1.06 / 2) * 2)}:"
                         f"force_original_aspect_ratio=increase,crop={round(width * 1.06)}:{round(height * 1.06)},"
                         f"setsar=1,zoompan=z='min(1+0.00035*on,1.04)':"
                         f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
