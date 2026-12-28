@@ -36,6 +36,13 @@ class VisualPlanningTests(unittest.TestCase):
  def test_rejects_missing_asset(self):
   data=output(); data["storyboard"][0]["shots"][0]["asset_id"]="missing"
   with self.assertRaises(AgentRuntimeError): VisualPlanningAgent._validate(data,SCRIPT,{"c1"})
+ def test_rejects_missing_scene(self):
+  data=output(); data["storyboard"]=[]
+  with self.assertRaises(AgentRuntimeError): VisualPlanningAgent._validate(data,SCRIPT,{"c1"})
+ def test_rejects_unverified_external_rights(self):
+  data=output(); data["asset_manifest"][0].update({"source_type":"licensed_stock","rights_status":"verified"})
+  data["storyboard"][0]["shots"][0]["visual_type"]="licensed_stock"
+  with self.assertRaises(AgentRuntimeError): VisualPlanningAgent._validate(data,SCRIPT,{"c1"})
  def test_rejects_ai_asset_without_prompt(self):
   data=output(); data["asset_manifest"][0].pop("generation_prompt")
   with self.assertRaises(AgentRuntimeError): VisualPlanningAgent._validate(data,SCRIPT,{"c1"})
