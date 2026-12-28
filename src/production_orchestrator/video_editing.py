@@ -30,9 +30,18 @@ class FFmpegVideoEditor:
     def render(self, *, approved_script: dict[str, Any], visual_plan: dict[str, Any],
                voiceover_manifest: dict[str, Any], asset_paths: dict[str, str | Path],
                output_dir: str | Path, approved_asset_ids: set[str] | None = None,
-               width: int | None = None, height: int | None = None) -> dict[str, Any]:
+               width: int | None = None, height: int | None = None,
+               transition: str = "fade", transition_seconds: float = 0.25,
+               background_music_path: str | Path | None = None, music_volume: float = 0.16,
+               sound_effects: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         if script_fingerprint(approved_script) != voiceover_manifest.get("script_sha256"):
             raise VideoEditingError("Voiceover was not generated from this exact approved script.")
+        if transition not in {"hard_cut", "fade"}:
+            raise VideoEditingError("transition must be hard_cut or fade.")
+        if transition_seconds < 0 or transition_seconds > 2:
+            raise VideoEditingError("transition_seconds must be between 0 and 2.")
+        if not 0 <= music_volume <= 1:
+            raise VideoEditingError("music_volume must be between 0 and 1.")
         scenes = approved_script.get("scenes")
         storyboard = visual_plan.get("storyboard")
         manifest_assets = visual_plan.get("asset_manifest")
@@ -96,6 +105,19 @@ class FFmpegVideoEditor:
         if width < 2 or height < 2 or width % 2 or height % 2:
             raise VideoEditingError("Output width and height must be positive even numbers.")
 
+        music_path = Path(background_music_path).expanduser().resolve() if background_music_path else None
+        if music_path is not None and not music_path.is_file():
+            raise VideoEditingError("Background music file does not exist.")
+        resolved_effects = []
+        for effect in (sound_effects or []):
+            if not isinstance(effect, dict):
+                raise VideoEditingError("Each sound effect must be an object.")
+            path = Path(effect.get("path", "")).expanduser().resolve()
+            at = float(effect.get("at_seconds", -1))
+            volume = float(effect.get("volume", 0.7))
+            if not path.is_file() or at < 0 or volume < 0 or volume > 2:
+                raise VideoEditingError("Sound effects need a file, non-negative start time and volume from 0 to 2.")
+            resolved_effects.append((path, at, volume))
         destination = Path(output_dir).expanduser().resolve()
         destination.mkdir(parents=True, exist_ok=True)
         output_video = destination / "rendered_video.mp4"
@@ -116,7 +138,11 @@ class FFmpegVideoEditor:
                     visual_input = ["-loop", "1", "-framerate", "30", "-i", str(visual)]
                 else:
                     visual_input = ["-stream_loop", "-1", "-i", str(visual)]
-                video_filter = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1,fps=30,format=yuv420p"
+                video_filter = f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},setsar=1,fps=30"
+                if transition == "fade" and transition_seconds > 0:
+                    fade = min(transition_seconds, duration / 3)
+                    video_filter += f",fade=t=in:st=0:d={fade:.3f},fade=t=out:st={max(0, duration-fade):.3f}:d={fade:.3f}"
+                video_filter += ",format=yuv420p"
                 command = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
                 command.extend(visual_input)
                 command.extend(["-i", str(audio), "-t", f"{duration:.3f}", "-vf", video_filter,
@@ -133,6 +159,35 @@ class FFmpegVideoEditor:
                 "-f", "concat", "-safe", "0", "-i", str(concat_file), "-c", "copy",
                 "-movflags", "+faststart", str(output_video)], "FFmpeg failed to assemble the final video.")
 
+            if music_path is not None or resolved_effects:
+                mixed_video = work_dir / "mixed-video.mp4"
+                mix_command = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(output_video)]
+                if music_path is not None:
+                    mix_command.extend(["-stream_loop", "-1", "-i", str(music_path)])
+                for path, _, _ in resolved_effects:
+                    mix_command.extend(["-i", str(path)])
+                filters = ["[0:a]volume=1[narration]"]
+                labels = ["[narration]"]
+                input_index = 1
+                if music_path is not None:
+                    fade_duration = min(2.0, cursor)
+                    fade_start = max(0.0, cursor - fade_duration)
+                    filters.append(f"[{input_index}:a]volume={music_volume:.3f},afade=t=out:st={fade_start:.3f}:d={fade_duration:.3f}[music]")
+                    labels.append("[music]")
+                    input_index += 1
+                for effect_index, (_, at, volume) in enumerate(resolved_effects):
+                    delay = round(at * 1000)
+                    label = "sfx" + str(effect_index)
+                    filters.append(f"[{input_index}:a]volume={volume:.3f},adelay={delay}|{delay}[{label}]")
+                    labels.append("[" + label + "]")
+                    input_index += 1
+                filters.append("".join(labels) + f"amix=inputs={len(labels)}:duration=first:dropout_transition=2[aout]")
+                mix_command.extend(["-filter_complex", ";".join(filters), "-map", "0:v:0", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", str(mixed_video)])
+                self._run(mix_command, "FFmpeg failed to mix music and sound effects.")
+                if not mixed_video.is_file() or mixed_video.stat().st_size == 0:
+                    raise VideoEditingError("FFmpeg did not create the audio-mixed video.")
+                mixed_video.replace(output_video)
+
         if not output_video.is_file() or output_video.stat().st_size == 0:
             raise VideoEditingError("Final MP4 was not created.")
         probe = self._probe(output_video)
@@ -146,9 +201,11 @@ class FFmpegVideoEditor:
             "codec": probe["codec"],
             "script_sha256": voiceover_manifest["script_sha256"],
             "scene_count": len(scenes),
-            "audio_tracks": "Scene narration only; no music or sound effects mixed.",
+            "audio_tracks": {"narration": True, "background_music": music_path is not None, "sound_effect_count": len(resolved_effects)},
+            "render_settings": {"transition": transition, "transition_seconds": transition_seconds if transition == "fade" else 0},
             "limitations": [
-                "Current renderer uses one visual asset per scene and hard cuts between scenes.",
+                "Scene transitions use fade-to/from-black, not overlapping cross-dissolves.",
+                "One visual asset per scene is still required.",
                 "Captions are scene-level timing blocks, not word-level subtitles.",
                 "A human must review the full video for visual accuracy, pacing, audio quality, and rights before release."
             ],
