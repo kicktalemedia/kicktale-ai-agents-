@@ -112,8 +112,12 @@ def compile_timeline(*, visual_plan: dict[str, Any],
             rights = asset.get("rights_status")
             if rights in {"restricted", "permission_required"}:
                 raise TimelineCompilationError(f"Asset {aid} is not cleared for use.")
-            if source in {"archival", "licensed_stock", "user_supplied"} and rights != "verified":
-                raise TimelineCompilationError(f"External asset {aid} requires verified rights status.")
+            if (source in {"archival", "licensed_stock", "user_supplied"}
+                    and rights != "verified" and aid not in approved_asset_ids):
+                raise TimelineCompilationError(
+                    f"External asset {aid} requires verified rights status or an explicit "
+                    "hash-bound human approval with rights review."
+                )
             if source in {"ai_generated", "ai_generated_image", "ai_generated_video"} and aid not in approved_asset_ids:
                 raise TimelineCompilationError(f"AI-generated asset {aid} requires explicit human asset approval.")
             seen_shots.add(shot_id)
