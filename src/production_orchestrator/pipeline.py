@@ -282,7 +282,7 @@ class EarlyPipelineRunner:
                     return {
                         "job_id": job_id, "status": "needs_input",
                         "current_stage": "VIDEO_EDIT",
-                        "summary": "Supply the planned media files or explicitly configure an image-generation provider. No media provider is called automatically.",
+                        "summary": "Supply the planned media files or explicitly configure an image-generation and/or stock-video provider. No media provider is called unless configured.",
                         "awaiting_asset_files": True,
                     }
                 inspected = self.inspect_visual_assets(
