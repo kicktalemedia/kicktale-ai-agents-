@@ -16,6 +16,21 @@ The app opens in your browser. Enter a shot-specific search query, choose the ou
 
 The downloaded MP4 and a `.selection.json` sidecar are saved in the chosen output folder (default: `artifacts/stock-review`). The sidecar records the selected video ID, creator, source page, attribution, license reference, selection diagnostics, and alternative candidate details. It does not include the API key.
 
+## Review stock footage for a complete story
+
+The Streamlit app now loads a visual-plan JSON and lets you review every storyboard shot whose asset is marked `licensed_stock`.
+
+1. Make sure your visual plan contains a `storyboard` with shot-level `asset_id` references and a matching `asset_manifest`.
+2. Set each stock asset's `search_query` to a concrete, shot-specific phrase. If absent, the app uses the shot's visual concept.
+3. Start the app with `streamlit run src/production_orchestrator/stock_review_app.py`.
+4. Enter the visual-plan JSON path in the sidebar and click **Load visual plan**.
+5. Select each shot, search, preview the candidates, and download only the clip you choose.
+6. Continue until all stock shots have selected clips.
+
+The app writes the selected file path and provenance into the visual plan. It also creates `stock_asset_paths.json` (asset ID to local file path) and `stock_review_status.json` in the review output folder. The updated visual plan and path manifest can then be supplied to the existing asset-intake workflow. This step does not approve media rights.
+
+The app only reviews assets already marked `licensed_stock`; it does not convert AI-generated, archival, or user-supplied assets into stock footage. If the same stock asset ID is reused by multiple shots, create distinct asset IDs when the shots need different footage.
+
 ## Programmatic API
 
 - `search_candidates(query=..., aspect_ratio=..., target_duration_seconds=..., limit=...)` returns ranked preview metadata and makes no video download.
