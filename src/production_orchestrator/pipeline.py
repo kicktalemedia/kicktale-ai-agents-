@@ -403,15 +403,38 @@ class EarlyPipelineRunner:
             approved_ids = set(approved_intake["approved_asset_ids"])
             job["pipeline_outputs"] = outputs
             self.orchestrator.store.save(job)
-            result = self.video_editor.render(
-                approved_script=script, visual_plan=visual_plan,
-                voiceover_manifest=voiceover, asset_paths=asset_paths,
-                output_dir=output_dir, approved_asset_ids=approved_ids,
-                width=width, height=height, transition=transition,
-                transition_seconds=transition_seconds, background_music_path=background_music_path,
-                music_volume=music_volume, sound_effects=sound_effects,
-                camera_motion=camera_motion, burn_captions=burn_captions,
-                caption_font_size=caption_font_size, caption_margin_vertical=caption_margin_vertical)
+            uses_shot_plan = any(
+                isinstance(scene, dict) and "shots" in scene
+                for scene in visual_plan.get("storyboard", [])
+            )
+            if uses_shot_plan:
+                if background_music_path is not None or sound_effects or burn_captions:
+                    raise WorkflowError(
+                        "The multi-shot renderer currently exports narration and SRT captions only; "
+                        "music, sound effects, and burned-in captions are not yet supported."
+                    )
+                if transition == "cross_dissolve":
+                    raise WorkflowError(
+                        "The multi-shot renderer currently supports hard cuts only."
+                    )
+                render_multishot = getattr(self.video_editor, "render_multishot", None)
+                if not callable(render_multishot):
+                    raise WorkflowError("The configured video editor does not support multi-shot rendering.")
+                result = render_multishot(
+                    approved_script=script, visual_plan=visual_plan,
+                    voiceover_manifest=voiceover, asset_paths=asset_paths,
+                    output_dir=output_dir, approved_asset_ids=approved_ids,
+                    width=width, height=height, camera_motion=camera_motion)
+            else:
+                result = self.video_editor.render(
+                    approved_script=script, visual_plan=visual_plan,
+                    voiceover_manifest=voiceover, asset_paths=asset_paths,
+                    output_dir=output_dir, approved_asset_ids=approved_ids,
+                    width=width, height=height, transition=transition,
+                    transition_seconds=transition_seconds, background_music_path=background_music_path,
+                    music_volume=music_volume, sound_effects=sound_effects,
+                    camera_motion=camera_motion, burn_captions=burn_captions,
+                    caption_font_size=caption_font_size, caption_margin_vertical=caption_margin_vertical)
             outputs["VIDEO_EDIT"] = result
             self._finish(job_id, "VIDEO_EDIT", {"status": "ready",
                 "summary": "MP4 assembled and inspected; human QC is still required."}, outputs)
