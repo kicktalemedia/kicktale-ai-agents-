@@ -358,7 +358,7 @@ class EarlyPipelineRunner:
     def run_video_editing(self, job_id: str, *, asset_paths=None, asset_approvals=None, output_dir="artifacts/video",
                           approved_asset_ids=None, width=None, height=None, transition="fade",
                           transition_seconds=0.25, background_music_path=None, music_volume=0.16,
-                          sound_effects=None):
+                          sound_effects=None, camera_motion="slow_zoom"):
         """Render the video only from the approved script, validated voiceover, and resolved assets."""
         job = self.orchestrator.get_job(job_id)
         if job["current_stage"] != "VIDEO_EDIT":
@@ -408,7 +408,8 @@ class EarlyPipelineRunner:
                 output_dir=output_dir, approved_asset_ids=approved_ids,
                 width=width, height=height, transition=transition,
                 transition_seconds=transition_seconds, background_music_path=background_music_path,
-                music_volume=music_volume, sound_effects=sound_effects)
+                music_volume=music_volume, sound_effects=sound_effects,
+                camera_motion=camera_motion)
             outputs["VIDEO_EDIT"] = result
             self._finish(job_id, "VIDEO_EDIT", {"status": "ready",
                 "summary": "MP4 assembled and inspected; human QC is still required."}, outputs)
