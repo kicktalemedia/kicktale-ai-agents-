@@ -58,6 +58,21 @@ class PexelsStockProviderTests(unittest.TestCase):
         self.assertEqual(chosen["link"], "https://videos.pexels.com/c.mp4")
         self.assertEqual(selection["resolution"], "1080x1920")
 
+    def test_orientation_fit_takes_priority_over_keyword_overlap(self):
+        videos = [
+            {"id": 1, "url": "https://www.pexels.com/video/mountain-village/",
+             "tags": [{"title": "mountain"}, {"title": "village"}],
+             "video_files": [{"link": "https://videos.pexels.com/landscape.mp4",
+                              "width": 1920, "height": 1080, "quality": "hd", "file_type": "video/mp4"}]},
+            {"id": 2, "url": "https://www.pexels.com/video/forest/",
+             "tags": [{"title": "forest"}],
+             "video_files": [{"link": "https://videos.pexels.com/portrait.mp4",
+                              "width": 1080, "height": 1920, "quality": "hd", "file_type": "video/mp4"}]},
+        ]
+        _, chosen, _ = PexelsStockVideoProvider._choose_video(
+            videos, "9:16", query="mountain village")
+        self.assertEqual(chosen["link"], "https://videos.pexels.com/portrait.mp4")
+
     def test_requires_api_key_before_network_call(self):
         with patch("production_orchestrator.providers.pexels_stock.urlopen") as mocked:
             with self.assertRaises(StockMediaError):
