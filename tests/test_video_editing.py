@@ -135,9 +135,9 @@ class VideoEditingTests(unittest.TestCase):
                     "scene_id": "s1", "narration": narration,
                     "shots": [
                         {"shot_id": "s1-a", "asset_id": "a1", "duration_seconds": 1.0,
-                         "visual_type": "still"},
+                         "visual_type": "still", "camera_motion": "slow_zoom"},
                         {"shot_id": "s1-b", "asset_id": "a2", "duration_seconds": 1.0,
-                         "visual_type": "video", "camera_motion": "source_video"},
+                         "visual_type": "video", "camera_motion": "none"},
                     ],
                 }],
                 "asset_manifest": [
