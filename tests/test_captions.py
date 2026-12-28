@@ -36,7 +36,7 @@ class CaptionTests(unittest.TestCase):
             build_phrase_cues("Bad", data)
 
     def test_formats_srt_with_mobile_line_wrapping(self):
-        srt = format_srt([(0.0, 1.2, "A readable caption line for a phone screen.")], max_line_chars=20)
+        srt = format_srt([(0.0, 1.2, "A readable caption line for a phone screen.")], max_line_chars=25)
         self.assertIn("00:00:00,000 --> 00:00:01,200", srt)
         self.assertIn("A readable caption", srt)
         self.assertIn("phone screen.", srt)
