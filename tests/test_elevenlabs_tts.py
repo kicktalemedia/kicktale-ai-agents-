@@ -118,6 +118,41 @@ class ElevenLabsTTSProviderTests(unittest.TestCase):
                     with self.assertRaises(VoiceoverError):
                         self.provider().synthesize("Test", Path(tmp) / "scene.wav")
 
+
+    def test_timestamped_synthesis_writes_wav_and_returns_alignment(self):
+        import base64
+        text = "Hello world."
+        alignment = {
+            "characters": list(text),
+            "character_start_times_seconds": [i * 0.1 for i in range(len(text))],
+            "character_end_times_seconds": [(i + 1) * 0.1 for i in range(len(text))],
+        }
+        payload = {"audio_base64": base64.b64encode(bytes(8820)).decode("ascii"),
+                   "alignment": alignment}
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch(
+                "production_orchestrator.providers.elevenlabs_tts.urlopen",
+                return_value=FakeResponse(json.dumps(payload).encode("utf-8")),
+            ) as mocked:
+                result = self.provider().synthesize_with_alignment(text, Path(tmp) / "aligned.wav")
+            self.assertEqual(result, alignment)
+            with wave.open(str(Path(tmp) / "aligned.wav"), "rb") as audio:
+                self.assertEqual(audio.getframerate(), 44100)
+                self.assertEqual(audio.getnframes(), 4410)
+            self.assertIn("/with-timestamps?output_format=pcm_44100", mocked.call_args.args[0].full_url)
+
+    def test_timestamped_synthesis_rejects_misaligned_text(self):
+        import base64
+        payload = {"audio_base64": base64.b64encode(bytes(20)).decode("ascii"),
+                   "alignment": {"characters": ["N", "o"], "character_start_times_seconds": [0, 0.1],
+                                 "character_end_times_seconds": [0.1, 0.2]}}
+        with patch(
+            "production_orchestrator.providers.elevenlabs_tts.urlopen",
+            return_value=FakeResponse(json.dumps(payload).encode("utf-8")),
+        ):
+            with tempfile.TemporaryDirectory() as tmp, self.assertRaises(VoiceoverError):
+                self.provider().synthesize_with_alignment("Yes", Path(tmp) / "bad.wav")
+
     def test_rejects_invalid_voice_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(VoiceoverError):

@@ -58,7 +58,12 @@ class VoiceoverAgent:
             if not safe_id:
                 raise VoiceoverError(f"Scene {scene_id} cannot be converted to a safe filename.")
             output_path = destination / f"{index:03d}-{safe_id}.wav"
-            self.provider.synthesize(narration, output_path, voice_profile=profile)
+            alignment = None
+            aligned_synthesize = getattr(self.provider, "synthesize_with_alignment", None)
+            if callable(aligned_synthesize):
+                alignment = aligned_synthesize(narration, output_path, voice_profile=profile)
+            else:
+                self.provider.synthesize(narration, output_path, voice_profile=profile)
             if not output_path.is_file():
                 raise VoiceoverError(f"TTS provider did not create audio for scene {scene_id}.")
             try:
@@ -81,6 +86,7 @@ class VoiceoverAgent:
                 "channels": channels,
                 "sample_width_bytes": sample_width,
                 "script_sha256": fingerprint,
+                **({"alignment": alignment} if isinstance(alignment, dict) else {}),
             })
 
         manifest = {

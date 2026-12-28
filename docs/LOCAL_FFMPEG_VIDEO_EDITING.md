@@ -13,6 +13,9 @@ result = runner.run_video_editing(
     transition="cross_dissolve",     # or "fade" or "hard_cut"
     transition_seconds=0.25,
     camera_motion="slow_zoom",      # or "none"; still images only
+    burn_captions=True,              # embed captions in the MP4
+    caption_font_size=22,
+    caption_margin_vertical=150,
     background_music_path="assets/music-bed.wav",
     music_volume=0.14,               # 0.0 to 1.0
     sound_effects=[
@@ -40,7 +43,8 @@ The rights-review acknowledgement records the operator's review; it is not a leg
 ## Current limitations
 - Cross-dissolves are available as an optional visual transition; fade mode remains fade-to/from-black.
 - Still images can use a restrained 4% center zoom; video clips are not given artificial camera movement.
-- Captions are exported as SRT with lines wrapped to about 42 characters. They are not burned into the video or word-synchronized because speech-alignment timestamps are not available.
+- ElevenLabs timestamped generation supplies character-level timing, grouped into short mobile-readable phrase captions. Providers without alignment retain scene-level caption timing.
+- The SRT sidecar is always exported. Set burn_captions=True to embed captions into the MP4; this requires an FFmpeg build with the subtitles/libass filter.
 - Exactly one visual asset per scene; no layered compositions or generated motion.
 - Human review is still required for visual accuracy, pacing, audio quality, and rights before release.
 - Passing technical QC does not replace human review and final release approval.
