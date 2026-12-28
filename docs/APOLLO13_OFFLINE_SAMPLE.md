@@ -76,7 +76,7 @@ The smoke test checks FFmpeg, FFprobe, Piper, the model and its sidecar config, 
 The approved narration is ready as an editorial input, but it is not yet a complete production job. The existing pipeline still requires:
 
 1. A fact-checked research dossier and claim references for factual narration.
-2. A selected candidate and a validated visual plan.
+2. A selected candidate and a validated visual plan. The Apollo 13 sample plan can be validated offline with `python -m unittest tests.test_apollo13_multishot_fixture`.
 3. Local visual assets for every storyboard scene.
 4. Human review of each asset's provenance, rights basis and exact SHA-256.
 5. Piper voiceover generation, followed by listening review for pronunciation, pacing and audio quality.
