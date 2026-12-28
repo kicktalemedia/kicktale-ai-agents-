@@ -2,7 +2,7 @@
 
 ## Status
 
-Phase 1 foundation. This adds a deterministic, side-effect-free compiler and tests. It does **not** yet render multiple shots, search stock footage, or generate AI video.
+Phase 1 and the first Phase 2 renderer path are implemented. The deterministic compiler is paired with `FFmpegVideoEditor.render_multishot`, which renders ordered image/video shots and joins scene narration into one continuous audio track. This does **not** search stock footage or generate AI video.
 
 ## New storyboard shape
 
@@ -58,4 +58,4 @@ Legacy compatibility: a scene with one \`asset_ids\` entry and no \`shots\` list
 
 ## Current boundary
 
-The existing FFmpeg renderer remains unchanged and still accepts one visual asset per scene. Multi-shot rendering, video trimming, stock discovery, and text/image-to-video providers are later phases. This compiler is a tested contract foundation, not a claim that those capabilities are already available.
+The existing `render` method remains available for legacy one-asset-per-scene jobs. New shot-level plans use `render_multishot`. It creates a silent segment per shot, trims source video to the planned duration, holds the last frame if a source clip is too short, concatenates visuals with hard cuts, and adds each scene's narration once as a continuous track. The renderer exports an SRT sidecar. Background music, sound effects, burned-in captions, and non-cut shot transitions are not yet supported by `render_multishot`. Stock discovery and text/image-to-video provider integrations remain future phases. This is a tested local rendering capability, not a claim of full production readiness.
