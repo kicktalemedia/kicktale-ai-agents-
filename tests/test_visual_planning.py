@@ -12,8 +12,8 @@ def asset(aid,prompt):
 def output():
  return {"visual_style":"Cinematic documentary illustration","aspect_ratio":"9:16",
  "storyboard":[{"scene_id":"s1","narration":"The event happened.","claim_ids":["c1"],"shots":[
-  {"shot_id":"s1-a","asset_id":"a1","duration_share":0.6,"visual_concept":"Establishing image.","visual_type":"ai_generated","shot_composition":"Wide shot","camera_motion":"Slow push","transition_in":"fade_up","claim_ids":["c1"]},
-  {"shot_id":"s1-b","asset_id":"a2","duration_share":0.4,"visual_concept":"Detail image.","visual_type":"ai_generated","shot_composition":"Close-up","camera_motion":"Static","transition_in":"hard_cut","claim_ids":["c1"]}]}],
+  {"shot_id":"s1-a","asset_id":"a1","duration_share":0.6,"visual_concept":"Establishing image.","visual_type":"ai_generated","shot_composition":"Wide shot","camera_motion":"slow_zoom","transition_in":"fade_up","claim_ids":["c1"]},
+  {"shot_id":"s1-b","asset_id":"a2","duration_share":0.4,"visual_concept":"Detail image.","visual_type":"ai_generated","shot_composition":"Close-up","camera_motion":"none","transition_in":"hard_cut","claim_ids":["c1"]}]}],
  "asset_manifest":[asset("a1","Wide illustrative view."),asset("a2","Close-up detail.")],
  "continuity_notes":["Keep illustrative."],"unresolved_asset_needs":[],"visual_risk_notes":["Label generated reconstruction."]}
 class VisualPlanningTests(unittest.TestCase):
@@ -35,6 +35,9 @@ class VisualPlanningTests(unittest.TestCase):
   with self.assertRaises(AgentRuntimeError): VisualPlanningAgent._validate(data,SCRIPT,{"c1","c2"})
  def test_rejects_asset_assigned_to_wrong_scene(self):
   data=output(); data["asset_manifest"][0]["scene_ids"]=["other-scene"]
+  with self.assertRaises(AgentRuntimeError): VisualPlanningAgent._validate(data,SCRIPT,{"c1"})
+ def test_rejects_unsupported_camera_motion(self):
+  data=output(); data["storyboard"][0]["shots"][0]["camera_motion"]="pan_left"
   with self.assertRaises(AgentRuntimeError): VisualPlanningAgent._validate(data,SCRIPT,{"c1"})
  def test_rejects_invalid_duration_share_total(self):
   data=output(); data["storyboard"][0]["shots"][0]["duration_share"]=0.3
