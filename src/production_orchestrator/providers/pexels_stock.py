@@ -148,7 +148,7 @@ class PexelsStockVideoProvider:
                 quality = {"hd": 0, "sd": 1}.get(item.get("quality"), 2)
                 pixels = width * height
                 # Pexels search order is a relevance signal; metadata adds shot-fit ranking.
-                rank = (-overlap, mismatch, duration_delta, quality,
+                rank = (mismatch, -overlap, duration_delta, quality,
                         -min(pixels, 3840 * 2160), video_index, file_index)
                 candidates.append((rank, video, item, {
                     "query_token_matches": overlap,
