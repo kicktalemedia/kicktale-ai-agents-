@@ -51,6 +51,7 @@ def compile_timeline(*, visual_plan: dict[str, Any],
         assets[asset_id] = asset
 
     voices: dict[str, dict[str, Any]] = {}
+    voice_order: list[str] = []
     for voice in voice_scenes:
         if not isinstance(voice, dict):
             raise TimelineCompilationError("Every voiceover scene entry must be an object.")
@@ -61,9 +62,13 @@ def compile_timeline(*, visual_plan: dict[str, Any],
         if isinstance(duration, bool) or not isinstance(duration, (int, float)) or duration <= 0:
             raise TimelineCompilationError(f"Voiceover duration is invalid for scene {scene_id}.")
         voices[scene_id] = voice
+        voice_order.append(scene_id)
 
     if len(storyboard) != len(voices):
         raise TimelineCompilationError("Storyboard and voiceover must contain the same number of scenes.")
+    storyboard_order = [scene.get("scene_id") if isinstance(scene, dict) else None for scene in storyboard]
+    if storyboard_order != voice_order:
+        raise TimelineCompilationError("Storyboard scene order must exactly match voiceover scene order.")
     approved_asset_ids = approved_asset_ids or set()
     timeline: list[dict[str, Any]] = []
     cursor = 0.0
@@ -132,6 +137,11 @@ def compile_timeline(*, visual_plan: dict[str, Any],
             raise TimelineCompilationError(
                 f"Shot durations for scene {scene_id} total {total:.3f}s but voiceover is {voice_duration:.3f}s."
             )
+        # Absorb harmless floating-point/rounding residue into the final shot so
+        # scene boundaries remain contiguous on the global timeline.
+        if prepared:
+            shot, asset_id, source_type, duration = prepared[-1]
+            prepared[-1] = (shot, asset_id, source_type, duration + (voice_duration - total))
         scene_cursor = cursor
         for shot_index, (shot, asset_id, source_type, duration) in enumerate(prepared, start=1):
             start = scene_cursor
