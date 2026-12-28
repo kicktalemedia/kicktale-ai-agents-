@@ -2,7 +2,7 @@
 
 ## Status
 
-Design proposal for the next production capability. This document does not claim that video search, AI video generation, multi-shot rendering, or provider integrations are implemented.
+Implementation status: shot-level contracts, deterministic timeline compilation, asset intake for multiple shots, and an offline-tested FFmpeg multi-shot renderer are implemented on this branch. Stock-video search and AI video provider integrations remain proposals and are not implemented.
 
 ## Goal
 
@@ -71,7 +71,7 @@ Pricing and model availability change. Re-check official terms, supported 9:16 o
 
 ## Rendering architecture
 
-Refactor rendering into two stages:
+The current rendering path has two stages:
 
 1. **Timeline compiler**: validate approved scenes/shots, media types, durations, overlaps, narration alignment, and asset references; produce a deterministic edit decision list.
 2. **FFmpeg renderer**: render each shot to the target format, apply crop/scale, restrained movement where appropriate, transitions, overlays, and audio; concatenate shots while preserving narration timing.
@@ -92,21 +92,21 @@ The first implementation should support sequential shots and hard cuts/fades. Ad
 
 ## Incremental delivery plan
 
-### Phase 1 — Contracts and timeline foundation
-- Add shot-level storyboard and asset-manifest contracts with backwards-compatible handling for existing one-asset scenes.
-- Add a deterministic timeline compiler and validation tests.
-- Keep the current renderer behavior unchanged until the new path is covered by tests.
+### Phase 1 — Contracts and timeline foundation (implemented on this branch)
+- Shot-level storyboard and asset-manifest contracts with backwards-compatible handling for existing one-asset scenes.
+- Deterministic timeline compiler and validation tests.
 
-### Phase 2 — Multi-shot FFmpeg renderer
-- Render sequential mixed image/video shots with scene-level narration.
-- Add clip trimming, image holds, aspect-ratio handling, and safe transitions.
-- Add synthetic offline render tests; do not require provider calls.
+### Phase 2 — Multi-shot FFmpeg renderer (implemented on this branch)
+- Sequential mixed image/video shots with one continuous scene narration track.
+- Video clip trimming, final-frame hold for short clips, image holds, vertical aspect-ratio handling, and hard cuts.
+- Synthetic offline FFmpeg integration tests; no provider calls.
+- The legacy one-asset renderer remains available. The pipeline routes shot-level plans to the new method.
 
-### Phase 3 — Media discovery
+### Phase 3 — Media discovery (not implemented)
 - Add a Pexels video-search adapter behind an explicit opt-in.
 - Save candidate source metadata and require operator selection and rights evidence before download/intake.
 
-### Phase 4 — AI video providers
+### Phase 4 — AI video providers (not implemented)
 - Add provider-neutral text-to-video and image-to-video interfaces.
 - Implement one provider only after evaluation and explicit user selection.
 - Mock all tests; live generation remains opt-in and may incur charges.
